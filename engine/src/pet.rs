@@ -2,7 +2,8 @@
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowPos, ShowWindow,
 };
 use windows::core::Result;
 
@@ -50,6 +51,13 @@ impl PetWindow {
         }
         self.position = position;
         Ok(())
+    }
+
+    /// Show or hide the window, without ever taking focus.
+    pub fn show(&self, visible: bool) {
+        let command = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
+        // SAFETY: `window` is a window of this thread.
+        let _ = unsafe { ShowWindow(self.window, command) };
     }
 
     /// Put the window back above other topmost windows.

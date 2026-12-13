@@ -7,6 +7,7 @@ mod pack;
 mod pet;
 mod rng;
 mod sprite;
+mod suppress;
 mod surface;
 mod tray;
 mod world;
@@ -21,8 +22,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, INFINITE, SetWaitableTimer,
-    TIMER_ALL_ACCESS,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CancelWaitableTimer, CreateWaitableTimerExW, INFINITE,
+    SetWaitableTimer, TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -31,9 +32,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, IDC_ARROW, IDC_HAND,
     LoadCursorW, MB_ICONERROR, MB_OK, MSG, MessageBoxW, MsgWaitForMultipleObjects, PM_REMOVE,
     PeekMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassW, RegisterWindowMessageW,
-    SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_CONTEXTMENU, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW, WNDPROC, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    TranslateMessage, WINDOW_EX_STYLE, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW,
+    WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -128,11 +129,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         looked: Instant::now(),
     };
     scene.draw(&pack)?;
-    // SAFETY: `pet` is a window of this thread.
-    let _ = unsafe { ShowWindow(pet, SW_SHOWNOACTIVATE) };
+    scene.view.show(true);
     tray::add(host);
+    let watch = suppress::Watch::new(host);
 
     let result = animate(&mut scene, &pack);
+
+    drop(watch);
 
     tray::remove(host);
     // SAFETY: both windows belong to this thread.
@@ -229,6 +232,25 @@ impl Scene {
         }
     }
 
+    /// Take the pet off the screen, letting go of it first if it is held.
+    fn hide(&mut self) {
+        if let Some(press) = self.press.take() {
+            if press.dragging {
+                self.pet.release(&self.world);
+            }
+            mouse::let_go();
+        }
+        self.view.show(false);
+    }
+
+    /// Bring the pet back. Monitors may have changed while it was away.
+    fn show(&mut self, pack: &Pack) {
+        self.refresh_world(pack);
+        let _ = self.draw(pack);
+        self.view.show(true);
+        self.view.raise();
+    }
+
     fn draw(&mut self, pack: &Pack) -> windows::core::Result<()> {
         let index = self.sprite.frame(pack);
         let mirrored = (self.pet.heading == Heading::Right) == pack.faces_left;
@@ -249,18 +271,68 @@ impl Scene {
 }
 
 /// Sleep until the next tick is due or a message arrives, until Quit.
+///
+/// While the pet is hidden it does not tick at all.
 fn animate(scene: &mut Scene, pack: &Pack) -> Result<(), Box<dyn Error>> {
-    let timer = Timer::new()?;
+    let mut timer = Timer::new()?;
     let mut last_tick = Instant::now();
     let mut last_topmost = last_tick;
+    let mut last_poll = last_tick;
+    let mut fullscreen = false;
+    let mut hidden = false;
     timer.start(scene.tick_length(pack))?;
 
     loop {
         // SAFETY: the timer handle is valid for the whole loop.
-        let woke =
-            unsafe { MsgWaitForMultipleObjects(Some(&[timer.0]), false, INFINITE, QS_ALLINPUT) };
-        if woke == WAIT_OBJECT_0 {
-            let now = Instant::now();
+        let woke = unsafe {
+            MsgWaitForMultipleObjects(Some(&[timer.handle]), false, INFINITE, QS_ALLINPUT)
+        };
+        let ticked = woke == WAIT_OBJECT_0;
+        if !ticked {
+            if woke.0 != WAIT_OBJECT_0.0 + 1 {
+                return Err(windows::core::Error::from_thread().into());
+            }
+            if !pump_messages() {
+                return Ok(());
+            }
+        }
+
+        let now = Instant::now();
+        // While hidden by a fullscreen app, every tick is a poll.
+        if ticked && (hidden || now - last_poll >= suppress::FULLSCREEN_POLL) {
+            last_poll = now;
+            fullscreen = suppress::fullscreen();
+        }
+        // Just unlocked: find out before showing anything over a fullscreen app.
+        if hidden && !timer.pending && !suppress::nobody_watching() {
+            fullscreen = suppress::fullscreen();
+        }
+        let hide = fullscreen || suppress::nobody_watching();
+        if hide != hidden {
+            hidden = hide;
+            if hidden {
+                scene.hide();
+            } else {
+                scene.show(pack);
+                // The pet was frozen, so the time away does not count.
+                last_tick = now;
+                timer.start(scene.tick_length(pack))?;
+            }
+        }
+
+        if hidden {
+            if suppress::nobody_watching() {
+                // A message will wake us; nothing else needs to.
+                timer.cancel()?;
+                // Ask again once someone is back.
+                fullscreen = false;
+            } else if ticked || !timer.pending {
+                timer.start(suppress::FULLSCREEN_POLL)?;
+            }
+            continue;
+        }
+
+        if ticked {
             let limit = if scene.pet.state.moving() {
                 MAX_MOVING_STEP
             } else {
@@ -278,10 +350,7 @@ fn animate(scene: &mut Scene, pack: &Pack) -> Result<(), Box<dyn Error>> {
                 scene.view.raise();
             }
             timer.start(scene.tick_length(pack))?;
-        } else if woke.0 == WAIT_OBJECT_0.0 + 1 {
-            if !pump_messages() {
-                return Ok(());
-            }
+        } else {
             if mouse::take_press() {
                 scene.press();
                 // Do not sleep on through a slow tick while being dragged.
@@ -291,8 +360,6 @@ fn animate(scene: &mut Scene, pack: &Pack) -> Result<(), Box<dyn Error>> {
                 scene.refresh_world(pack);
                 let _ = scene.draw(pack);
             }
-        } else {
-            return Err(windows::core::Error::from_thread().into());
         }
     }
 }
@@ -377,6 +444,11 @@ extern "system" fn host_proc(
             LRESULT(0)
         }
         WM_DESTROY => LRESULT(0),
+        WM_WTSSESSION_CHANGE | WM_POWERBROADCAST => {
+            suppress::handle(message, wparam, lparam);
+            // TRUE, which power messages expect.
+            LRESULT(1)
+        }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
             AREA_CHANGED.store(true, Ordering::Relaxed);
             LRESULT(0)
@@ -391,7 +463,11 @@ extern "system" fn host_proc(
 }
 
 /// A high-resolution one-shot waitable timer.
-struct Timer(HANDLE);
+struct Timer {
+    handle: HANDLE,
+    /// Armed by `start` and not yet cancelled.
+    pending: bool,
+}
 
 impl Timer {
     fn new() -> windows::core::Result<Timer> {
@@ -404,20 +480,30 @@ impl Timer {
                 TIMER_ALL_ACCESS.0,
             )
         }
-        .map(Timer)
+        .map(|handle| Timer {
+            handle,
+            pending: false,
+        })
     }
 
-    fn start(&self, after: Duration) -> windows::core::Result<()> {
+    fn start(&mut self, after: Duration) -> windows::core::Result<()> {
+        self.pending = true;
         // Negative means relative, in units of 100 ns.
         let due = -((after.as_nanos() / 100) as i64);
         // SAFETY: the handle is valid and `due` outlives the call.
-        unsafe { SetWaitableTimer(self.0, &due, 0, None, None, false) }
+        unsafe { SetWaitableTimer(self.handle, &due, 0, None, None, false) }
+    }
+
+    fn cancel(&mut self) -> windows::core::Result<()> {
+        self.pending = false;
+        // SAFETY: the handle is valid.
+        unsafe { CancelWaitableTimer(self.handle) }
     }
 }
 
 impl Drop for Timer {
     fn drop(&mut self) {
         // SAFETY: the handle was created in `new` and is closed only here.
-        let _ = unsafe { CloseHandle(self.0) };
+        let _ = unsafe { CloseHandle(self.handle) };
     }
 }
