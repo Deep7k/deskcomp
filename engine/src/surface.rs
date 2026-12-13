@@ -60,7 +60,14 @@ impl Surface {
     }
 
     /// Show `frame` on the window, with its top-left corner at `position`.
-    pub fn present(&mut self, window: HWND, frame: &Frame, position: POINT) -> Result<()> {
+    /// `mirrored` flips it left to right, so packs store one direction only.
+    pub fn present(
+        &mut self,
+        window: HWND,
+        frame: &Frame,
+        mirrored: bool,
+        position: POINT,
+    ) -> Result<()> {
         assert!(frame.width <= self.width && frame.height <= self.height);
         // SAFETY: the DIB holds `width * height` pixels and lives as long as
         // `self`; nothing else holds a reference to it.
@@ -69,7 +76,11 @@ impl Surface {
         };
         let rows = frame.pixels.chunks_exact(frame.width as usize);
         for (target, source) in pixels.chunks_exact_mut(self.width as usize).zip(rows) {
-            target[..source.len()].copy_from_slice(source);
+            let target = &mut target[..source.len()];
+            target.copy_from_slice(source);
+            if mirrored {
+                target.reverse();
+            }
         }
 
         let size = SIZE {

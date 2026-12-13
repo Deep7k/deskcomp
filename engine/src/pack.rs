@@ -22,13 +22,23 @@ pub struct Animation {
 }
 
 pub struct Pack {
+    /// Which way the art looks. The other direction is mirrored when drawn.
+    pub faces_left: bool,
     pub frames: Vec<Frame>,
     pub animations: HashMap<String, Animation>,
 }
 
 #[derive(Deserialize)]
 struct Manifest {
+    facing: Facing,
     animations: HashMap<String, ManifestAnimation>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Facing {
+    Left,
+    Right,
 }
 
 #[derive(Deserialize)]
@@ -80,7 +90,11 @@ impl Pack {
         if !animations.contains_key("idle") {
             return Err("the pack has no 'idle' animation".into());
         }
-        Ok(Pack { frames, animations })
+        Ok(Pack {
+            faces_left: manifest.facing == Facing::Left,
+            frames,
+            animations,
+        })
     }
 }
 

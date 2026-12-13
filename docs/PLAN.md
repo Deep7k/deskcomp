@@ -15,7 +15,7 @@ This plan is based on `resources/idea.md` (not versioned). Where the two differ,
 | Config | `%APPDATA%\DeskComp\config.json`, with a `pets` array |
 | Reload message | `RegisterWindowMessage("DeskComp.Reload")` |
 | Mirroring | Keep one direction in memory. Mirror into a reused buffer when drawing the other direction. |
-| Art | `resources/cat_desktop_pet_atlas.png` and its `.json` are the v1 art. |
+| Art | The original generated sheet, `assets/packs/orange-cream-cat/sheet.png`. The earlier atlas is not used: its paws were cut off. |
 
 ## Extensibility rules
 
@@ -26,14 +26,14 @@ A new character is a new folder in `assets/packs/`, with no engine code changes.
 - Character-specific behaviour, such as which reactions a click can trigger, is pack data.
 - Pets using the same pack at the same scale share decoded frames.
 
-## Cat atlas notes
+## Cat sheet notes
 
-- 8 x 8 grid of 192 x 160 cells, already transparent. No background removal needed for this sheet.
+- 8 rows of 8 cats with row labels on the left, not on an exact grid.
+- The background is faint and soft-edged. The slicer cuts on alpha, keeps dark outlines and trims the light rim.
 - Walking and running face left.
 - `sitting` is a sit-down transition and `stretching` is a one-off, so neither should loop.
-- The "z" is drawn in only one sleep frame, so the slicer copies it into three frames, rising. The last sleep frame (eyes open) is left out.
+- The last sleep frame (eyes open) is left out.
 - There is no art for Falling, Grabbed, Reacting or Chase. These reuse other animations.
-- Cropped frames for one direction take about 3.3 MB at scale 1.0.
 
 ## Phases
 

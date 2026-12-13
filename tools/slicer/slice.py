@@ -3,7 +3,9 @@
     python tools/slicer/slice.py assets/packs/<pack>/sheet.png \
         --layout assets/packs/<pack>/layout.json [--preview <dir>]
 
-The sheet must already have a transparent background and a regular grid.
+The sheet needs a transparent background, which may be faint and soft-edged
+(see 'solid_alpha' in the layout). Frames need not sit on an exact grid, but
+each row must hold the same number of them.
 """
 
 import argparse
@@ -11,42 +13,133 @@ import json
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 # How far a frame may be shifted sideways to line it up with the first one.
 MAX_SHIFT = 30
+# Visible pixels in a connected shape: below the first it is noise, from the
+# second on it is a character, and in between a mark such as a "z".
+MIN_PART = 10
+# On a soft-edged sheet, pixels darker than this are outlines or marks, and are
+# kept even when they are fainter than the fill.
+DARK = 130
+DARK_MIN_ALPHA = 100
+# How deep the light rim left outside an outline may be.
+FRINGE_WIDTH = 3
+MIN_BODY = 1500
 
 
 class SliceError(Exception):
     pass
 
 
-def keep_largest_part(image):
-    """Erase everything except the largest connected group of visible pixels."""
-    alpha = image.getchannel("A").load()
-    width, height = image.size
+def harden_edges(sheet, solid_alpha, fringe_lighter_than):
+    """Turn soft transparency into hard edges: fully opaque or fully clear.
+
+    Keeps pixels at least `solid_alpha` opaque, plus dark ones. Then shaves off
+    the light rim left outside the outline, at most FRINGE_WIDTH pixels deep.
+    """
+    alpha = sheet.getchannel("A")
+    brightness = sheet.convert("L")
+    solid = alpha.point(lambda value: 255 if value >= solid_alpha else 0)
+    dark = ImageChops.darker(
+        brightness.point(lambda value: 255 if value < DARK else 0),
+        alpha.point(lambda value: 255 if value >= DARK_MIN_ALPHA else 0),
+    )
+    mask = ImageChops.lighter(solid, dark)
+
+    light = brightness.point(lambda value: 255 if value >= fringe_lighter_than else 0)
+    for _ in range(FRINGE_WIDTH):
+        # White where a neighbouring pixel is already clear.
+        beside_clear = ImageChops.invert(mask.filter(ImageFilter.MinFilter(3)))
+        mask = ImageChops.subtract(mask, ImageChops.darker(beside_clear, light))
+
+    result = sheet.copy()
+    result.putalpha(mask)
+    return result
+
+
+def find_parts(sheet, ignore_left):
+    """Return every connected shape as (pixels, bounding box).
+
+    Shapes starting left of `ignore_left`, such as row labels, are left out.
+    """
+    alpha = sheet.getchannel("A").load()
+    width, height = sheet.size
     todo = {(x, y) for y in range(height) for x in range(width) if alpha[x, y]}
-    largest = []
+    parts = []
     while todo:
         stack = [todo.pop()]
-        part = []
+        pixels = []
         while stack:
             x, y = stack.pop()
-            part.append((x, y))
+            pixels.append((x, y))
             for neighbour in ((x + i, y + j) for i in (-1, 0, 1) for j in (-1, 0, 1)):
                 if neighbour in todo:
                     todo.remove(neighbour)
                     stack.append(neighbour)
-        if len(part) > len(largest):
-            largest = part
+        xs, ys = [x for x, _ in pixels], [y for _, y in pixels]
+        box = (min(xs), min(ys), max(xs) + 1, max(ys) + 1)
+        if len(pixels) >= MIN_PART and box[0] >= ignore_left:
+            parts.append((pixels, box))
+    return parts
 
-    mask = Image.new("L", image.size, 0)
-    pixels = mask.load()
-    for point in largest:
-        pixels[point] = 255
-    result = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    result.paste(image, mask=mask)
-    return result
+
+def gap(a, b):
+    """Squared distance between two bounding boxes."""
+    dx = max(a[0] - b[2], b[0] - a[2], 0)
+    dy = max(a[1] - b[3], b[1] - a[3], 0)
+    return dx * dx + dy * dy
+
+
+def extract_cells(sheet, layout):
+    """Return rows of equally sized images, one per character, left to right.
+
+    Each character is centred and stood on the same baseline, together with any
+    small marks that are closest to it.
+    """
+    columns, rows = layout["grid"]
+    parts = find_parts(sheet, layout.get("ignore_left", 0))
+    bodies = [part for part in parts if len(part[0]) >= MIN_BODY]
+    if len(bodies) != columns * rows:
+        raise SliceError(
+            f"expected {columns * rows} characters but found {len(bodies)}; "
+            "check 'grid', 'ignore_left' and 'solid_alpha'"
+        )
+
+    groups = {body[1]: [body] for body in bodies}
+    for part in parts:
+        if len(part[0]) < MIN_BODY:
+            nearest = min(groups, key=lambda box: gap(box, part[1]))
+            groups[nearest].append(part)
+
+    # Big enough for any character with its marks, centred on the body.
+    half = max(
+        max((box[0] + box[2]) // 2 - p[1][0], p[1][2] - (box[0] + box[2]) // 2)
+        for box, group in groups.items()
+        for p in group
+    )
+    above = max(box[3] - p[1][1] for box, group in groups.items() for p in group)
+    size = (2 * half + 2, above + 2)
+
+    source = sheet.load()
+
+    def cell(box):
+        image = Image.new("RGBA", size, (0, 0, 0, 0))
+        target = image.load()
+        centre, bottom = (box[0] + box[2]) // 2, box[3]
+        for pixels, _ in groups[box]:
+            for x, y in pixels:
+                position = (x - centre + half + 1, y - bottom + above + 1)
+                if 0 <= position[1] < size[1]:
+                    target[position] = source[x, y]
+        return image
+
+    by_height = sorted(groups, key=lambda box: box[1] + box[3])
+    return [
+        [cell(box) for box in sorted(by_height[start : start + columns])]
+        for start in range(0, len(by_height), columns)
+    ]
 
 
 def best_shift(reference, frame):
@@ -82,75 +175,23 @@ def foot_centre(image):
     return left + (band_left + band_right) // 2
 
 
-def detached_marks(cell):
-    """Everything outside the largest part, such as a "z" above a sleeping head."""
-    body = keep_largest_part(cell)
-    marks = cell.copy()
-    marks.paste((0, 0, 0, 0), mask=body.getchannel("A"))
-    if marks.getbbox() is None:
-        raise SliceError("'float_marks' source cell has no detached marks")
-    return body, marks
-
-
-def add_floating_marks(sheet, layout, spec, cells):
-    """Copy the marks of one source cell into some frames, moved by an offset.
-
-    Offsets are relative to where the marks sit above their own body, so [0, -8]
-    means 8 pixels higher than drawn, whatever height that frame's body is at.
-    """
-    floating = spec["float_marks"]
-    source = cut_cell(sheet, layout, spec["row"], floating["from_column"])
-    body, marks = detached_marks(source)
-    result = list(cells)
-    for index, (dx, dy) in floating["offsets"].items():
-        index = int(index)
-        if not 0 <= index < len(cells):
-            raise SliceError(f"'float_marks' frame {index} does not exist")
-        cell = cells[index]
-        x = dx - best_shift(body, cell)
-        y = dy + cell.getbbox()[3] - body.getbbox()[3]
-        left, top, right, bottom = marks.getbbox()
-        if left + x < 0 or top + y < 0 or right + x > cell.width or bottom + y > cell.height:
-            raise SliceError(f"'float_marks' offset for frame {index} leaves the cell")
-        layer = Image.new("RGBA", cell.size, (0, 0, 0, 0))
-        layer.paste(marks, (x, y))
-        result[index] = Image.alpha_composite(cell, layer)
-    return result
-
-
-def cut_cell(sheet, layout, row, column):
-    width, height = layout["cell_size"]
-    if (column + 1) * width > sheet.width or (row + 1) * height > sheet.height:
-        raise SliceError(f"row {row}, column {column} is outside the sheet")
-    cell = sheet.crop((column * width, row * height, (column + 1) * width, (row + 1) * height))
-    if cell.getbbox() is None:
-        raise SliceError(f"row {row}, column {column} is empty")
-    return cell
-
-
-def slice_animation(sheet, layout, name, spec):
+def slice_animation(grid, name, spec):
     """Return [(cropped image, anchor)] for one animation.
 
     The anchor is the point of the cropped frame that stays fixed on screen:
     bottom centre of the character, where its feet touch the ground.
     """
-    cells = []
-    for column in spec["columns"]:
-        cell = cut_cell(sheet, layout, spec["row"], column)
-        if spec.get("largest_part_only"):
-            cell = keep_largest_part(cell)
-        cells.append(cell)
+    try:
+        cells = [grid[spec["row"]][column] for column in spec["columns"]]
+    except IndexError:
+        raise SliceError(f"animation '{name}' points outside the grid") from None
     if not cells:
         raise SliceError(f"animation '{name}' has no columns")
 
-    # Alignment looks only at the bodies; floating marks are added afterwards.
     centre = foot_centre(cells[0])
-    shifts = [0] + [best_shift(cells[0], cell) for cell in cells[1:]]
-    if "float_marks" in spec:
-        cells = add_floating_marks(sheet, layout, spec, cells)
-
     frames = []
-    for cell, shift in zip(cells, shifts):
+    for index, cell in enumerate(cells):
+        shift = best_shift(cells[0], cell) if index else 0
         left, top, right, bottom = cell.getbbox()
         anchor = (centre - shift - left, bottom - top)
         frames.append((cell.crop((left, top, right, bottom)), anchor))
@@ -175,11 +216,14 @@ def slice_sheet(sheet_path, layout_path):
     check_layout(layout)
     sheet = Image.open(sheet_path).convert("RGBA")
     if sheet.getchannel("A").getextrema()[0] == 255:
-        raise SliceError("the sheet has no transparency; background removal is not supported yet")
+        raise SliceError("the sheet has no transparency")
+    if "solid_alpha" in layout:
+        sheet = harden_edges(sheet, layout["solid_alpha"], layout.get("fringe_lighter_than", 256))
+    grid = extract_cells(sheet, layout)
 
     # Slice everything before touching the disk, so an error leaves the old output.
     sliced = {
-        name: slice_animation(sheet, layout, name, spec)
+        name: slice_animation(grid, name, spec)
         for name, spec in layout["animations"].items()
     }
 

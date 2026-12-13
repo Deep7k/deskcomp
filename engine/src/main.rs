@@ -1,12 +1,14 @@
 #![windows_subsystem = "windows"]
 
+mod motion;
 mod pack;
+mod pet;
 mod surface;
 mod tray;
 
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
@@ -21,23 +23,31 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, HWND_TOPMOST, IDC_ARROW,
-    LoadCursorW, MA_NOACTIVATE, MB_ICONERROR, MB_OK, MSG, MessageBoxW, MsgWaitForMultipleObjects,
-    PM_REMOVE, PeekMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassW, RegisterWindowMessageW,
-    SPI_GETWORKAREA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow, SystemParametersInfoW,
-    TranslateMessage, WINDOW_EX_STYLE, WM_CONTEXTMENU, WM_DESTROY, WM_MOUSEACTIVATE, WM_QUIT,
-    WM_RBUTTONUP, WNDCLASSW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, IDC_ARROW, LoadCursorW,
+    MA_NOACTIVATE, MB_ICONERROR, MB_OK, MSG, MessageBoxW, MsgWaitForMultipleObjects, PM_REMOVE,
+    PeekMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassW, RegisterWindowMessageW,
+    SPI_GETWORKAREA, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, WINDOW_EX_STYLE, WM_CONTEXTMENU, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_MOUSEACTIVATE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
+    WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use motion::{Heading, Walker};
 use pack::{Animation, Pack};
+use pet::PetWindow;
 use surface::Surface;
 
 const DEFAULT_PACK: &str = "orange-cream-cat";
 /// How often to push the pet back above other topmost windows.
 const TOPMOST_INTERVAL: Duration = Duration::from_secs(5);
+/// Tick rate while the pet is moving. At rest it ticks once per animation frame.
+const MOVING_TICK: Duration = Duration::from_millis(33);
+/// Longest time step, so a stall (such as an open menu) does not teleport the pet.
+const MAX_STEP: f32 = 0.25;
+
+/// Set when the taskbar or the displays change.
+static AREA_CHANGED: AtomicBool = AtomicBool::new(false);
 
 /// Explorer broadcasts this message after a restart, when icons must be re-added.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -55,10 +65,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)? };
 
     let pack = Pack::load(&find_pack(DEFAULT_PACK)?)?;
-    let idle = &pack.animations["idle"];
     let width = pack.frames.iter().map(|f| f.width).max().unwrap_or(1);
     let height = pack.frames.iter().map(|f| f.height).max().unwrap_or(1);
-    let mut surface = Surface::new(width, height)?;
+    let surface = Surface::new(width, height)?;
 
     // SAFETY: a plain name lookup for this executable.
     let instance: HINSTANCE = unsafe { GetModuleHandleW(None)? }.into();
@@ -82,18 +91,16 @@ fn run() -> Result<(), Box<dyn Error>> {
         WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
     )?;
 
-    // Where the pet's feet are: on top of the taskbar, near the right edge.
-    let area = work_area()?;
-    let ground = POINT {
-        x: area.right - 2 * width,
-        y: area.bottom,
-    };
-    show_frame(&mut surface, pet, &pack, idle, 0, ground)?;
+    let mut view = PetWindow::new(pet, surface);
+    let stage = Stage::current(&pack)?;
+    let mut walker = Walker::new(stage.max_x, Heading::Left, 2.0);
+    let mut sprite = Sprite::default();
+    sprite.draw(&mut view, &pack, &walker, &stage)?;
     // SAFETY: `pet` is a window of this thread.
     let _ = unsafe { ShowWindow(pet, SW_SHOWNOACTIVATE) };
     tray::add(host);
 
-    let result = animate(&mut surface, pet, &pack, idle, ground);
+    let result = animate(&mut view, &pack, stage, &mut walker, &mut sprite);
 
     tray::remove(host);
     // SAFETY: both windows belong to this thread.
@@ -104,45 +111,131 @@ fn run() -> Result<(), Box<dyn Error>> {
     result
 }
 
-/// Sleep until the next frame is due or a message arrives, until Quit.
+/// Sleep until the next tick is due or a message arrives, until Quit.
 fn animate(
-    surface: &mut Surface,
-    pet: HWND,
+    view: &mut PetWindow,
     pack: &Pack,
-    animation: &Animation,
-    ground: POINT,
+    mut stage: Stage,
+    walker: &mut Walker,
+    sprite: &mut Sprite,
 ) -> Result<(), Box<dyn Error>> {
     let timer = Timer::new()?;
-    let frame_time = Duration::from_secs_f32(1.0 / animation.fps);
-    let mut index = 0;
-    let mut last_topmost = Instant::now();
-    timer.start(frame_time)?;
+    let mut last_tick = Instant::now();
+    let mut last_topmost = last_tick;
+    timer.start(sprite.tick_length(pack, walker))?;
 
     loop {
         // SAFETY: the timer handle is valid for the whole loop.
-        let woke = unsafe {
-            MsgWaitForMultipleObjects(Some(&[timer.0]), false, INFINITE, QS_ALLINPUT)
-        };
+        let woke =
+            unsafe { MsgWaitForMultipleObjects(Some(&[timer.0]), false, INFINITE, QS_ALLINPUT) };
         if woke == WAIT_OBJECT_0 {
-            let next = (index + 1) % animation.frames.len();
-            // Redraw only when the picture really changes.
-            if animation.frames[next] != animation.frames[index] {
-                // A failure here is usually passing (display change), so go on.
-                let _ = show_frame(surface, pet, pack, animation, next, ground);
+            let now = Instant::now();
+            let dt = (now - last_tick).as_secs_f32().min(MAX_STEP);
+            last_tick = now;
+
+            walker.update(dt, stage.min_x, stage.max_x);
+            sprite.advance(dt, pack, walker);
+            // A failure here is usually passing (display change), so go on.
+            let _ = sprite.draw(view, pack, walker, &stage);
+
+            if now - last_topmost >= TOPMOST_INTERVAL {
+                last_topmost = now;
+                view.raise();
             }
-            index = next;
-            if last_topmost.elapsed() >= TOPMOST_INTERVAL {
-                last_topmost = Instant::now();
-                raise(pet);
-            }
-            timer.start(frame_time)?;
+            timer.start(sprite.tick_length(pack, walker))?;
         } else if woke.0 == WAIT_OBJECT_0.0 + 1 {
             if !pump_messages() {
                 return Ok(());
             }
+            if AREA_CHANGED.swap(false, Ordering::Relaxed) {
+                stage = Stage::current(pack)?;
+                walker.keep_within(stage.min_x, stage.max_x);
+                let _ = sprite.draw(view, pack, walker, &stage);
+            }
         } else {
             return Err(windows::core::Error::from_thread().into());
         }
+    }
+}
+
+/// The ground and walls, from the primary monitor's work area. That area already
+/// excludes a taskbar on any edge.
+struct Stage {
+    floor: i32,
+    min_x: f32,
+    max_x: f32,
+}
+
+impl Stage {
+    fn current(pack: &Pack) -> windows::core::Result<Stage> {
+        let area = work_area()?;
+        // The furthest any frame reaches from its anchor, in either direction.
+        let reach = pack
+            .frames
+            .iter()
+            .map(|f| f.anchor.0.max(f.width - f.anchor.0))
+            .max()
+            .unwrap_or(0);
+        Ok(Stage {
+            floor: area.bottom,
+            min_x: (area.left + reach) as f32,
+            max_x: (area.right - reach) as f32,
+        })
+    }
+}
+
+/// Which animation is playing and how far into it.
+#[derive(Default)]
+struct Sprite {
+    walking: bool,
+    index: usize,
+    elapsed: f32,
+}
+
+impl Sprite {
+    fn animation<'a>(&self, pack: &'a Pack) -> &'a Animation {
+        // A pack without a walk animation glides along in its idle pose.
+        let walk = self.walking.then(|| pack.animations.get("walk")).flatten();
+        walk.unwrap_or_else(|| &pack.animations["idle"])
+    }
+
+    fn advance(&mut self, dt: f32, pack: &Pack, walker: &Walker) {
+        if self.walking == walker.resting() {
+            self.walking = !walker.resting();
+            (self.index, self.elapsed) = (0, 0.0);
+            return;
+        }
+        let animation = self.animation(pack);
+        let frame_time = 1.0 / animation.fps;
+        self.elapsed += dt;
+        while self.elapsed >= frame_time {
+            self.elapsed -= frame_time;
+            self.index = (self.index + 1) % animation.frames.len();
+        }
+    }
+
+    fn tick_length(&self, pack: &Pack, walker: &Walker) -> Duration {
+        if walker.resting() {
+            Duration::from_secs_f32(1.0 / self.animation(pack).fps)
+        } else {
+            MOVING_TICK
+        }
+    }
+
+    fn draw(
+        &self,
+        view: &mut PetWindow,
+        pack: &Pack,
+        walker: &Walker,
+        stage: &Stage,
+    ) -> windows::core::Result<()> {
+        let index = self.animation(pack).frames[self.index];
+        let mirrored = (walker.heading == Heading::Right) == pack.faces_left;
+        let feet = POINT {
+            x: walker.x.round() as i32,
+            y: stage.floor,
+        };
+        view.draw(index, &pack.frames[index], mirrored, feet)
     }
 }
 
@@ -160,28 +253,6 @@ fn pump_messages() -> bool {
         }
     }
     true
-}
-
-fn show_frame(
-    surface: &mut Surface,
-    pet: HWND,
-    pack: &Pack,
-    animation: &Animation,
-    index: usize,
-    ground: POINT,
-) -> windows::core::Result<()> {
-    let frame = &pack.frames[animation.frames[index]];
-    let position = POINT {
-        x: ground.x - frame.anchor.0,
-        y: ground.y - frame.anchor.1,
-    };
-    surface.present(pet, frame, position)
-}
-
-fn raise(window: HWND) {
-    let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
-    // SAFETY: `window` is a window of this thread.
-    let _ = unsafe { SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
 }
 
 fn create_window(
@@ -244,7 +315,12 @@ fn find_pack(name: &str) -> Result<PathBuf, Box<dyn Error>> {
         .ok_or_else(|| format!("sprite pack '{name}' was not found near {}", exe.display()).into())
 }
 
-extern "system" fn host_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+extern "system" fn host_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     match message {
         tray::CALLBACK => {
             if matches!(lparam.0 as u32, WM_RBUTTONUP | WM_CONTEXTMENU)
@@ -256,6 +332,10 @@ extern "system" fn host_proc(window: HWND, message: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_DESTROY => LRESULT(0),
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
+            AREA_CHANGED.store(true, Ordering::Relaxed);
+            LRESULT(0)
+        }
         _ if message == TASKBAR_CREATED.load(Ordering::Relaxed) => {
             tray::add(window);
             LRESULT(0)
