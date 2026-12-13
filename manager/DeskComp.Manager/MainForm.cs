@@ -27,6 +27,10 @@ sealed class MainForm : Form
     private readonly CheckBox _hideOnFullscreen = Tick("Hide pets while an app is full screen");
     private readonly ComboBox _smoothness = DropDown();
 
+    private readonly RemindersPage _reminders;
+    private readonly TabControl _tabs = new();
+    private readonly List<Control> _pages = [];
+
     private readonly Label _status = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Button _start = new() { Text = "&Start pets", AutoSize = true };
 
@@ -84,17 +88,22 @@ sealed class MainForm : Form
         left.Controls.Add(_list, 0, 0);
         left.Controls.Add(buttons, 0, 1);
 
-        var right = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        right.Controls.AddRange([_petGroup, general, performance]);
+        var pets = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 };
+        pets.Controls.Add(left, 0, 0);
+        pets.Controls.Add(_petGroup, 1, 0);
+        var settings = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        settings.Controls.AddRange([general, performance]);
+        _reminders = new RemindersPage(store);
+        AddTab("Pets", pets);
+        AddTab("Reminders", _reminders);
+        AddTab("Settings", settings);
 
         var bottom = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         bottom.Controls.AddRange([_start, _status]);
 
-        var page = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 };
-        page.Controls.Add(left, 0, 0);
-        page.Controls.Add(right, 1, 0);
+        var page = new TableLayoutPanel { AutoSize = true, ColumnCount = 1 };
+        page.Controls.Add(_tabs, 0, 0);
         page.Controls.Add(bottom, 0, 1);
-        page.SetColumnSpan(bottom, 2);
         Controls.Add(page);
 
         ResumeLayout(performLayout: true);
@@ -110,7 +119,26 @@ sealed class MainForm : Form
             _list.SelectedIndex = 0;
         }
         ShowPet();
+        _reminders.ListPets();
         ShowStatus();
+    }
+
+    private void AddTab(string title, Control content)
+    {
+        var tab = new TabPage(title) { UseVisualStyleBackColor = true };
+        tab.Controls.Add(content);
+        _tabs.TabPages.Add(tab);
+        _pages.Add(content);
+    }
+
+    /// <summary>A tab control does not size itself: make it fit the largest page.</summary>
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        var sizes = _pages.Select(content => content.PreferredSize).ToList();
+        var frame = _tabs.Size - _tabs.DisplayRectangle.Size;
+        _tabs.Size = new Size(sizes.Max(s => s.Width), sizes.Max(s => s.Height)) + frame;
+        CenterToScreen();
     }
 
     /// <summary>Describe the chosen personality, and whether chasing applies to it.</summary>
@@ -153,6 +181,9 @@ sealed class MainForm : Form
                 ShowPet();
             }
         };
+        _tabs.SelectedIndexChanged += (_, _) => _reminders.ListPets();
+        _reminders.Changed += Changed;
+        _reminders.ShowNow += ShowReminder;
         _add.Click += (_, _) => AddPet();
         _remove.Click += (_, _) => RemovePet();
 
@@ -368,6 +399,17 @@ sealed class MainForm : Form
         return true;
     }
 
+    private void ShowReminder()
+    {
+        // The engine must have the latest wording first.
+        if (_unsaved)
+        {
+            Save();
+        }
+        Engine.ShowReminder();
+        ShowStatus();
+    }
+
     private void StartEngine()
     {
         if (_unsaved)
@@ -397,11 +439,11 @@ sealed class MainForm : Form
 
     private static int Percent(double value) => (int)Math.Round(value * 100);
 
-    private static ComboBox DropDown() => new() { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList };
+    internal static ComboBox DropDown() => new() { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList };
 
-    private static CheckBox Tick(string text) => new() { Text = text, AutoSize = true };
+    internal static CheckBox Tick(string text) => new() { Text = text, AutoSize = true };
 
-    private static GroupBox Group(string title, params (string Label, Control Control)[] rows)
+    internal static GroupBox Group(string title, params (string Label, Control Control)[] rows)
     {
         var table = new TableLayoutPanel
         {

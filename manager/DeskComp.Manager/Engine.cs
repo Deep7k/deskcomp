@@ -20,12 +20,16 @@ static class Engine
 
     private static IntPtr Window => FindWindow("DeskComp.Engine", null);
 
-    public static void Reload()
+    public static void Reload() => Post("DeskComp.Reload");
+
+    public static void ShowReminder() => Post("DeskComp.Remind");
+
+    private static void Post(string message)
     {
         IntPtr window = Window;
         if (window != IntPtr.Zero)
         {
-            PostMessage(window, RegisterWindowMessage("DeskComp.Reload"), IntPtr.Zero, IntPtr.Zero);
+            PostMessage(window, RegisterWindowMessage(message), IntPtr.Zero, IntPtr.Zero);
         }
     }
 

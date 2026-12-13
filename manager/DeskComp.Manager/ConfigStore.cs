@@ -56,6 +56,8 @@ public sealed class ConfigStore
             Damaged = true;
         }
 
+        CheckReminders();
+
         // No list means one default pet; an empty list means none.
         if (_root["pets"] is not null)
         {
@@ -115,6 +117,8 @@ public sealed class ConfigStore
         set => _general["moveFps"] = value;
     }
 
+    public Reminders Reminders => new(_general);
+
     /// <summary>A record only: the registry is what starts the engine.</summary>
     public void RecordStartWithWindows(bool value) => _general["startWithWindows"] = value;
 
@@ -159,6 +163,34 @@ public sealed class ConfigStore
         File.WriteAllText(temporary, _root.ToJsonString(Format));
         File.Move(temporary, _path, overwrite: true);
         Damaged = false;
+    }
+
+    private void CheckReminders()
+    {
+        Require(_general, "reminders", JsonValueKind.Object);
+        if (_general["reminders"] is not JsonObject reminders)
+        {
+            return;
+        }
+        Require(reminders, "pet", JsonValueKind.String);
+        foreach (var name in Reminders.Kinds.Select(kind => kind.Key).Append("workingHours"))
+        {
+            Require(reminders, name, JsonValueKind.Object);
+            if (reminders[name] is not JsonObject rule)
+            {
+                continue;
+            }
+            Require(rule, "enabled", JsonValueKind.True, JsonValueKind.False);
+            Require(rule, "text", JsonValueKind.String);
+            Require(rule, "from", JsonValueKind.String);
+            Require(rule, "to", JsonValueKind.String);
+            if (rule.TryGetPropertyValue("minutes", out var minutes)
+                && !uint.TryParse(minutes?.ToJsonString(), out _))
+            {
+                rule.Remove("minutes");
+                Damaged = true;
+            }
+        }
     }
 
     private Pet Check(JsonObject pet)

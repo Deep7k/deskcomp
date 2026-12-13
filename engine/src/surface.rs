@@ -59,6 +59,16 @@ impl Surface {
         }
     }
 
+    pub fn dc(&self) -> HDC {
+        self.dc
+    }
+
+    pub fn pixels(&mut self) -> &mut [u32] {
+        // SAFETY: the DIB holds `width * height` pixels and lives as long as
+        // `self`; the borrow of `self` keeps this the only reference.
+        unsafe { std::slice::from_raw_parts_mut(self.bits, (self.width * self.height) as usize) }
+    }
+
     /// Show `frame` on the window, with its top-left corner at `position`.
     /// `mirrored` flips it left to right, so packs store one direction only.
     pub fn present(
@@ -69,13 +79,9 @@ impl Surface {
         position: POINT,
     ) -> Result<()> {
         assert!(frame.width <= self.width && frame.height <= self.height);
-        // SAFETY: the DIB holds `width * height` pixels and lives as long as
-        // `self`; nothing else holds a reference to it.
-        let pixels = unsafe {
-            std::slice::from_raw_parts_mut(self.bits, (self.width * self.height) as usize)
-        };
+        let width = self.width as usize;
         let rows = frame.pixels.chunks_exact(frame.width as usize);
-        for (target, source) in pixels.chunks_exact_mut(self.width as usize).zip(rows) {
+        for (target, source) in self.pixels().chunks_exact_mut(width).zip(rows) {
             let target = &mut target[..source.len()];
             target.copy_from_slice(source);
             if mirrored {

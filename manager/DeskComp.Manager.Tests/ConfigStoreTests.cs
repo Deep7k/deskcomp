@@ -145,6 +145,41 @@ public sealed class ConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void RemindersAreOffUntilTurnedOnAndAreReadBack()
+    {
+        var store = Load();
+        Assert.All(Reminders.Kinds, kind => Assert.False(store.Reminders.IsOn(kind.Key)));
+        Assert.Equal(45, store.Reminders.Minutes("water"));
+        store.Save();
+        Assert.Null(Saved()["general"]!["reminders"]);
+
+        store.Reminders.SetOn("water", true);
+        store.Reminders.SetMinutes("water", 20);
+        store.Reminders.SetMessage("water", "Chai time");
+        store.Reminders.WorkingHoursOnly = true;
+        store.Reminders.From = new TimeOnly(8, 30);
+        store.Reminders.PetId = "#0";
+        store.Save();
+
+        var read = Load().Reminders;
+        Assert.Equal((true, 20, "Chai time"), (read.IsOn("water"), read.Minutes("water"), read.Message("water")));
+        Assert.Equal((true, new TimeOnly(8, 30), new TimeOnly(18, 0), "#0"),
+            (read.WorkingHoursOnly, read.From, read.To, read.PetId));
+    }
+
+    [Fact]
+    public void ReminderValuesTheEngineCannotReadAreDropped()
+    {
+        var store = Load("""
+            { "general": { "reminders": { "water": { "enabled": "yes", "minutes": -1 }, "rest": 5, "pet": 3 } } }
+            """);
+
+        Assert.True(store.Damaged);
+        Assert.False(store.Reminders.IsOn("water"));
+        Assert.Equal((45, ""), (store.Reminders.Minutes("water"), store.Reminders.PetId));
+    }
+
+    [Fact]
     public void RepeatedIdsAreMadeUniqueAsTheEngineDoes()
     {
         var store = Load("""{ "pets": [ { "id": "a" }, { "id": "a" }, {} ] }""");

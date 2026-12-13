@@ -26,6 +26,16 @@ Right-click the cat-face icon in the notification area to pause, send every pet 
 
 Pets hide, and stop using the processor, while the screen is locked or off, or an app is full screen.
 
+## Reminders
+
+A pet can remind you to **drink water**, **rest your eyes** and **get up and walk**. All three are off until you turn them on under **Reminders** in the settings, where you also set how often, the message, working hours and which pet delivers them.
+
+- Only time you are at the PC counts. Stepping away counts as your break.
+- The pet comes over with a speech bubble. Choose **Done** (or click the pet) or **Snooze 10 min**. Ignore it, and it asks once more.
+- Nothing appears over a full-screen app. Pause reminders for an hour or until tomorrow from the icon's menu.
+
+![The reminder settings](docs/images/reminders.png)
+
 ## Settings
 
 Choose **Manage pets...** from the icon's menu. Changes apply as you make them.

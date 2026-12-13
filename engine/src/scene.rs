@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HINSTANCE, POINT};
 
-use crate::behaviour::{Pet, Traits};
+use crate::behaviour::{Pet, State, Traits};
+use crate::bubble::{Bubble, Spot};
 use crate::config::{Config, PetConfig};
 use crate::pack::Pack;
 use crate::pet::PetWindow;
+use crate::reminders::{Answer, Set};
 use crate::rng::Rng;
 use crate::sprite::Sprite;
 use crate::world::{Heading, World};
@@ -25,6 +27,8 @@ const LOOK_INTERVAL: Duration = Duration::from_millis(250);
 /// pet. Physics needs a much finer limit than the timers of a resting one.
 const MAX_MOVING_STEP: f32 = 0.1;
 const MAX_RESTING_STEP: f32 = 1.0;
+/// How long a reminder waits for an answer.
+const PATIENCE: f32 = 60.0;
 
 /// A pack at one size, as used in the cache.
 type PackKey = (String, u32);
@@ -39,6 +43,8 @@ struct Actor {
     pet: Pet,
     sprite: Sprite,
     press: Option<Press>,
+    /// Clicked while delivering a reminder.
+    clicked: bool,
 }
 
 /// The mouse button held down on a pet.
@@ -49,7 +55,18 @@ struct Press {
     dragging: bool,
 }
 
+/// A reminder being delivered.
+struct Nudge {
+    /// The id of the pet delivering it.
+    actor: String,
+    set: Set,
+    bubble: Bubble,
+    age: f32,
+}
+
 pub struct Scene {
+    nudge: Option<Nudge>,
+    answered: Option<(Set, Answer)>,
     instance: HINSTANCE,
     world: World,
     rng: Rng,
@@ -65,6 +82,8 @@ pub struct Scene {
 impl Scene {
     pub fn new(instance: HINSTANCE, seed: u64) -> Option<Scene> {
         Some(Scene {
+            nudge: None,
+            answered: None,
             instance,
             world: monitors::world()?,
             rng: Rng::new(seed),
@@ -99,6 +118,12 @@ impl Scene {
         }
         // Dropping the rest closes their windows.
         drop(old);
+        // A new window or a missing pet would leave the bubble behind.
+        if let Some(nudge) = &self.nudge
+            && !self.actors.iter().any(|actor| actor.id == nudge.actor)
+        {
+            self.nudge = None;
+        }
         self.packs.retain(|_, pack| Rc::strong_count(pack) > 1);
         self.draw();
         if self.visible {
@@ -176,6 +201,7 @@ impl Scene {
             pet,
             sprite,
             press: None,
+            clicked: false,
         })
     }
 
@@ -213,6 +239,119 @@ impl Scene {
                 &mut self.rng,
             );
         }
+        self.follow_up(elapsed.min(MAX_RESTING_STEP));
+    }
+
+    /// Ask a pet to deliver a reminder. False if none can just now.
+    pub fn remind(&mut self, set: Set, message: &str, preferred: &str) -> bool {
+        let cursor = mouse::cursor().map(|c| c.x as f32);
+        let mut order: Vec<usize> = (0..self.actors.len()).collect();
+        order.sort_by_key(|&i| self.actors[i].id != preferred);
+        for i in order {
+            let actor = &mut self.actors[i];
+            if actor.press.is_some() || !actor.pet.summon(cursor, &self.world) {
+                continue;
+            }
+            match Bubble::create(self.instance, message) {
+                Ok(bubble) => {
+                    self.nudge = Some(Nudge {
+                        actor: actor.id.clone(),
+                        set,
+                        bubble,
+                        age: 0.0,
+                    });
+                    return true;
+                }
+                Err(_) => actor.pet.dismiss(),
+            }
+        }
+        false
+    }
+
+    pub fn reminding(&self) -> bool {
+        self.nudge.is_some()
+    }
+
+    /// What the user did with the last reminder, once.
+    pub fn take_answer(&mut self) -> Option<(Set, Answer)> {
+        self.answered.take()
+    }
+
+    /// Put the reminder away, as the user answered or without an answer.
+    pub fn end_reminder(&mut self, answer: Option<Answer>) {
+        let Some(nudge) = self.nudge.take() else {
+            return;
+        };
+        for actor in &mut self.actors {
+            if actor.id == nudge.actor {
+                actor.pet.dismiss();
+                actor.clicked = false;
+            }
+        }
+        self.answered = answer.map(|answer| (nudge.set, answer));
+    }
+
+    /// The reminder's bubble was clicked at this point of it.
+    pub fn click_bubble(&mut self, x: i32, y: i32) {
+        match self.nudge.as_ref().map(|nudge| nudge.bubble.spot(x, y)) {
+            Some(Spot::Done) => self.end_reminder(Some(Answer::Done)),
+            Some(Spot::Snooze) => self.end_reminder(Some(Answer::Snooze)),
+            Some(Spot::Elsewhere) | None => {}
+        }
+    }
+
+    fn follow_up(&mut self, elapsed: f32) {
+        let Some(nudge) = &mut self.nudge else {
+            return;
+        };
+        let Some(actor) = self.actors.iter_mut().find(|a| a.id == nudge.actor) else {
+            return;
+        };
+        if std::mem::take(&mut actor.clicked) {
+            self.end_reminder(Some(Answer::Done));
+            return;
+        }
+        nudge.age += elapsed;
+        if nudge.age >= PATIENCE {
+            self.end_reminder(Some(Answer::Ignored));
+        } else if !matches!(actor.pet.state, State::Calling { .. } | State::Nagging) {
+            // Carried off and put down again: carry on asking.
+            actor.pet.summon(None, &self.world);
+        }
+    }
+
+    /// Keep the bubble above the pet that is asking.
+    fn draw_bubble(&mut self) {
+        let Some(nudge) = &mut self.nudge else {
+            return;
+        };
+        let Some(actor) = self.actors.iter().find(|a| a.id == nudge.actor) else {
+            return;
+        };
+        // Not while the pet is still on its way.
+        if matches!(actor.pet.state, State::Calling { .. }) {
+            return;
+        }
+        let pack = &actor.pack;
+        // A steady height, however the animation moves.
+        let tall = pack.animations[pack.animations_for("play")[0]]
+            .frames
+            .iter()
+            .map(|&f| pack.frames[f].anchor.1)
+            .max()
+            .unwrap_or(0);
+        let area = self.world.areas[self.world.locate(actor.pet.x, actor.pet.y - 1.0)];
+        let half = nudge.bubble.width() / 2;
+        let tip = POINT {
+            x: (actor.pet.x.round() as i32)
+                .min(area.right as i32 - half)
+                .max(area.left as i32 + half),
+            y: (actor.pet.y.round() as i32 - tall).max(area.top as i32 + nudge.bubble.height()),
+        };
+        let _ = nudge.bubble.draw(tip);
+        if self.visible {
+            nudge.bubble.show(true);
+        }
     }
 
     pub fn draw(&mut self) {
@@ -227,6 +366,7 @@ impl Scene {
             // A failure here is usually passing (display change), so go on.
             let _ = actor.view.draw(index, &pack.frames[index], mirrored, feet);
         }
+        self.draw_bubble();
     }
 
     /// The button just went down on the pet whose window is `handle`.
@@ -258,6 +398,7 @@ impl Scene {
     }
 
     pub fn put_to_sleep(&mut self) {
+        self.end_reminder(Some(Answer::Snooze));
         for actor in &mut self.actors {
             actor.pet.doze(&mut self.rng);
         }
@@ -279,6 +420,9 @@ impl Scene {
         self.let_go();
         self.visible = false;
         self.actors.iter().for_each(|actor| actor.view.show(false));
+        if let Some(nudge) = &self.nudge {
+            nudge.bubble.show(false);
+        }
     }
 
     /// Bring them back. Monitors may have changed while they were away.
@@ -294,6 +438,9 @@ impl Scene {
 
     pub fn raise(&self) {
         self.actors.iter().for_each(|actor| actor.view.raise());
+        if let Some(nudge) = &self.nudge {
+            nudge.bubble.raise();
+        }
     }
 
     /// Drop any held pet.
@@ -344,6 +491,8 @@ impl Actor {
         if !held {
             if press.dragging {
                 self.release(world);
+            } else if matches!(self.pet.state, State::Calling { .. } | State::Nagging) {
+                self.clicked = true;
             } else {
                 self.pet.click(rng);
             }

@@ -1,6 +1,14 @@
 {
   "version": 1,
-  "general": { "startWithWindows": false, "hideOnFullscreen": true, "paused": false, "moveFps": 30 },
+  "general": { "startWithWindows": false, "hideOnFullscreen": true, "paused": false, "moveFps": 30,
+    "reminders": {
+      "water": { "enabled": false, "minutes": 45, "text": "" },
+      "rest": { "enabled": false, "minutes": 30, "text": "" },
+      "walk": { "enabled": false, "minutes": 60, "text": "" },
+      "workingHours": { "enabled": false, "from": "09:00", "to": "18:00" },
+      "pet": ""
+    }
+  },
   "pets": [
     {
       "id": "biscuit",

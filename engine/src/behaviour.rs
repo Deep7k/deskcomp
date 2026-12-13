@@ -88,6 +88,13 @@ pub enum State {
     Grabbed,
     /// Complaining after being dropped from high up.
     Annoyed(f32),
+    /// Running over to deliver a reminder.
+    Calling {
+        to: f32,
+        left: f32,
+    },
+    /// Pawing for attention until the reminder is answered.
+    Nagging,
 }
 
 impl State {
@@ -109,6 +116,8 @@ impl State {
             State::Reacting(_) => "reacting",
             State::Grabbed => "grabbed",
             State::Annoyed(_) => "annoyed",
+            State::Calling { .. } => "run",
+            State::Nagging => "play",
         }
     }
 
@@ -116,7 +125,11 @@ impl State {
     pub fn moving(&self) -> bool {
         matches!(
             self,
-            State::Walk(_) | State::Run(_) | State::Chase(_) | State::Airborne { .. }
+            State::Walk(_)
+                | State::Run(_)
+                | State::Chase(_)
+                | State::Calling { .. }
+                | State::Airborne { .. }
         )
     }
 
@@ -135,7 +148,11 @@ impl State {
             | State::Chase(left)
             | State::Reacting(left)
             | State::Annoyed(left) => Some(left),
-            State::Jump { .. } | State::Airborne { .. } | State::Grabbed => None,
+            State::Jump { .. }
+            | State::Airborne { .. }
+            | State::Grabbed
+            | State::Calling { .. }
+            | State::Nagging => None,
         }
     }
 }
@@ -228,7 +245,9 @@ impl Pet {
     /// How fast the legs should move compared with normal.
     pub fn pace(&self) -> f32 {
         match self.state {
-            State::Walk(_) | State::Run(_) | State::Chase(_) => self.speed(),
+            State::Walk(_) | State::Run(_) | State::Chase(_) | State::Calling { .. } => {
+                self.speed()
+            }
             _ => 1.0,
         }
     }
@@ -239,6 +258,8 @@ impl Pet {
             State::Walk(_) => self.travel(dt, WALK_SPEED, world, rng),
             State::Run(_) => self.travel(dt, RUN_SPEED, world, rng),
             State::Chase(_) => self.chase(dt, world, rng),
+            State::Calling { to, left } => self.answer_call(dt, to, left, world),
+            State::Nagging => {}
             State::Jump {
                 windup,
                 height,
@@ -261,6 +282,61 @@ impl Pet {
             State::Airborne { vx, vy, jumped } => self.fly(dt, vx, vy, jumped, world),
             _ => self.count_down(dt, rng),
         }
+    }
+
+    /// Come over to deliver a reminder, near `x` if given. False if the pet is
+    /// in no position to: try again later.
+    pub fn summon(&mut self, x: Option<f32>, world: &World) -> bool {
+        if matches!(
+            self.state,
+            State::Jump { .. }
+                | State::Airborne { .. }
+                | State::Landing(_)
+                | State::Grabbed
+                | State::Annoyed(_)
+        ) {
+            return false;
+        }
+        let area = world.areas[self.area];
+        // Beside the pointer, not under it.
+        let beside = self.reach + STOP_GAP;
+        let target = x.map_or(self.x, |x| if self.x < x { x - beside } else { x + beside });
+        let to = target
+            .min(area.right - self.reach)
+            .max(area.left + self.reach);
+        self.state = State::Calling { to, left: 10.0 };
+        true
+    }
+
+    /// The reminder is over.
+    pub fn dismiss(&mut self) {
+        if matches!(self.state, State::Calling { .. } | State::Nagging) {
+            self.state = State::Reacting(REACTION_TIME);
+        }
+    }
+
+    fn answer_call(&mut self, dt: f32, to: f32, left: f32, world: &World) {
+        let distance = to - self.x;
+        let stride = RUN_SPEED * self.speed() * dt;
+        self.heading = if distance < 0.0 {
+            Heading::Left
+        } else {
+            Heading::Right
+        };
+        if distance.abs() <= stride || left <= dt {
+            if distance.abs() <= stride {
+                self.x = to;
+            }
+            self.state = State::Nagging;
+            return;
+        }
+        self.state = match self.step(self.heading, stride, world) {
+            Step::Free => State::Calling {
+                to,
+                left: left - dt,
+            },
+            Step::Wall | Step::Ledge(_) => State::Nagging,
+        };
     }
 
     /// Tell the pet where the cursor is.
@@ -305,7 +381,10 @@ impl Pet {
             | State::Airborne { .. }
             | State::Landing(_)
             | State::Grabbed
-            | State::Annoyed(_) => {}
+            | State::Annoyed(_)
+            // A click on a reminder is its answer, handled by the scene.
+            | State::Calling { .. }
+            | State::Nagging => {}
             _ if temperament.touchy => self.state = State::Annoyed(ANNOYED_TIME),
             _ if rng.unit() < temperament.ignore_click => {}
             _ if rng.unit() < temperament.hop => {
@@ -898,6 +977,36 @@ mod tests {
             pet.update(0.1, &world, &mut rng);
             assert!(!matches!(pet.state.name(), "run" | "jump" | "chase"));
         }
+    }
+
+    #[test]
+    fn a_summoned_pet_comes_beside_the_cursor_and_waits_to_be_dismissed() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut pet = pet_in(&world, State::Sleep(60.0), 800.0, Heading::Right);
+        assert!(pet.summon(Some(300.0), &world));
+        run(&mut pet, &world, 6.0, |pet| pet.state == State::Nagging);
+        assert_eq!(
+            (pet.x, pet.heading),
+            (300.0 + REACH + STOP_GAP, Heading::Left)
+        );
+
+        // It waits, whatever time passes or however it is clicked.
+        for _ in 0..2000 {
+            pet.update(0.1, &world, &mut Rng::new(1));
+        }
+        pet.click(&mut Rng::new(1));
+        assert_eq!(pet.state, State::Nagging);
+        pet.dismiss();
+        assert_eq!(pet.state.name(), "reacting");
+    }
+
+    #[test]
+    fn a_held_pet_cannot_be_summoned() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut pet = pet_in(&world, State::Idle(5.0), 500.0, Heading::Left);
+        pet.grab();
+        assert!(!pet.summon(None, &world));
+        assert_eq!(pet.state, State::Grabbed);
     }
 
     #[test]

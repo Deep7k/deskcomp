@@ -27,7 +27,19 @@ pub enum Choice {
     SleepAll,
     Reload,
     Manage,
+    PauseHour,
+    PauseToday,
+    ResumeReminders,
     Quit,
+}
+
+/// What the reminder entries of the menu should offer.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Reminders {
+    /// None are turned on.
+    Off,
+    Running,
+    Paused,
 }
 
 pub fn add(owner: HWND) {
@@ -68,7 +80,12 @@ pub fn remove(owner: HWND) {
 }
 
 /// Show the menu at the cursor and wait for the user to pick or dismiss it.
-pub fn show_menu(owner: HWND, paused: bool, can_manage: bool) -> Result<Option<Choice>> {
+pub fn show_menu(
+    owner: HWND,
+    paused: bool,
+    can_manage: bool,
+    reminders: Reminders,
+) -> Result<Option<Choice>> {
     let manage = if can_manage {
         MF_STRING
     } else {
@@ -80,7 +97,7 @@ pub fn show_menu(owner: HWND, paused: bool, can_manage: bool) -> Result<Option<C
         w!("Pause (hide pets)")
     };
     // A menu item's id is its position here plus one; zero means no choice.
-    let items = [
+    let mut items = vec![
         (Some(Choice::Pause), MF_STRING, pause),
         (
             Some(Choice::SleepAll),
@@ -89,9 +106,33 @@ pub fn show_menu(owner: HWND, paused: bool, can_manage: bool) -> Result<Option<C
         ),
         (Some(Choice::Reload), MF_STRING, w!("Reload settings")),
         (Some(Choice::Manage), manage, w!("Manage pets...")),
-        (None, MF_SEPARATOR, PCWSTR::null()),
-        (Some(Choice::Quit), MF_STRING, w!("Quit")),
     ];
+    let separator = (None, MF_SEPARATOR, PCWSTR::null());
+    match reminders {
+        Reminders::Off => {}
+        Reminders::Running => items.extend([
+            separator,
+            (
+                Some(Choice::PauseHour),
+                MF_STRING,
+                w!("Pause reminders for 1 hour"),
+            ),
+            (
+                Some(Choice::PauseToday),
+                MF_STRING,
+                w!("Pause reminders until tomorrow"),
+            ),
+        ]),
+        Reminders::Paused => items.extend([
+            separator,
+            (
+                Some(Choice::ResumeReminders),
+                MF_STRING,
+                w!("Resume reminders"),
+            ),
+        ]),
+    }
+    items.extend([separator, (Some(Choice::Quit), MF_STRING, w!("Quit"))]);
 
     // SAFETY: the menu is created, used and destroyed here.
     unsafe {

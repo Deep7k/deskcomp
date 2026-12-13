@@ -1,4 +1,4 @@
-//! One pet's window. Touches the screen only when something has changed.
+//! One pet's window, or a bubble's. Touches the screen only when something has changed.
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -14,10 +14,12 @@ use crate::pack::{Frame, Pack};
 use crate::surface::Surface;
 
 const PET_CLASS: PCWSTR = w!("DeskComp.Pet");
+const BUBBLE_CLASS: PCWSTR = w!("DeskComp.Bubble");
 
 /// Call once, before any pet window is created.
 pub fn register_class(instance: HINSTANCE) -> Result<()> {
-    register(instance, PET_CLASS, Some(mouse::pet_proc), IDC_HAND)
+    register(instance, PET_CLASS, Some(mouse::pet_proc), IDC_HAND)?;
+    register(instance, BUBBLE_CLASS, Some(mouse::bubble_proc), IDC_HAND)
 }
 
 /// Register a class and make its one hidden window.
@@ -77,10 +79,19 @@ impl PetWindow {
     pub fn create(instance: HINSTANCE, pack: &Pack) -> Result<PetWindow> {
         let width = pack.frames.iter().map(|f| f.width).max().unwrap_or(1);
         let height = pack.frames.iter().map(|f| f.height).max().unwrap_or(1);
+        PetWindow::sized(instance, PET_CLASS, width, height)
+    }
+
+    /// A hidden window for a speech bubble of this size.
+    pub fn bubble(instance: HINSTANCE, width: i32, height: i32) -> Result<PetWindow> {
+        PetWindow::sized(instance, BUBBLE_CLASS, width, height)
+    }
+
+    fn sized(instance: HINSTANCE, class: PCWSTR, width: i32, height: i32) -> Result<PetWindow> {
         let surface = Surface::new(width, height)?;
         let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
         Ok(PetWindow {
-            window: create(instance, PET_CLASS, style)?,
+            window: create(instance, class, style)?,
             surface,
             picture: None,
             position: POINT::default(),

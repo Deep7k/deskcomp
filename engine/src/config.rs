@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::personality::Personality;
+use crate::reminders;
 
 pub const DEFAULT_PACK: &str = "orange-cream-cat";
 /// The limits of a pet's size and speed. The manager's sliders match.
@@ -31,6 +32,7 @@ pub struct General {
     pub paused: bool,
     /// How often a moving pet is updated: smoother costs more CPU.
     pub move_fps: u32,
+    pub reminders: reminders::Settings,
 }
 
 impl Default for General {
@@ -39,6 +41,7 @@ impl Default for General {
             hide_on_fullscreen: true,
             paused: false,
             move_fps: 30,
+            reminders: reminders::Settings::default(),
         }
     }
 }
