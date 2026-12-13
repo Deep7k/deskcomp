@@ -12,3 +12,6 @@ __pycache__/
 
 # Slicer preview GIFs
 tools/slicer/preview/
+
+# Build output of build.ps1
+dist/

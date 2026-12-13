@@ -25,6 +25,8 @@ pub struct Config {
 pub struct General {
     pub hide_on_fullscreen: bool,
     pub paused: bool,
+    /// How often a moving pet is updated: smoother costs more CPU.
+    pub move_fps: u32,
 }
 
 impl Default for General {
@@ -32,6 +34,7 @@ impl Default for General {
         General {
             hide_on_fullscreen: true,
             paused: false,
+            move_fps: 30,
         }
     }
 }
@@ -100,6 +103,7 @@ impl Config {
             .pets
             .get_or_insert_with(|| vec![PetConfig::default()]);
         let mut ids = HashSet::new();
+        config.general.move_fps = config.general.move_fps.clamp(10, 60);
         for (number, pet) in pets.iter_mut().enumerate() {
             pet.scale = pet.scale.clamp(0.25, 3.0);
             pet.behaviour.speed = pet.behaviour.speed.clamp(0.25, 3.0);
@@ -173,6 +177,14 @@ mod tests {
         let config = Config::parse(r#"{ "pets": [ {"id":"a"}, {"id":"a"}, {} ] }"#).unwrap();
         let ids: HashSet<_> = config.pets().iter().map(|p| &p.id).collect();
         assert_eq!(ids.len(), 3);
+    }
+
+    #[test]
+    fn the_movement_rate_is_kept_within_limits() {
+        for (given, used) in [("15", 15), ("1", 10), ("500", 60)] {
+            let text = format!(r#"{{ "general": {{ "moveFps": {given} }} }}"#);
+            assert_eq!(Config::parse(&text).unwrap().general.move_fps, used);
+        }
     }
 
     #[test]

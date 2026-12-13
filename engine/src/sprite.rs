@@ -5,8 +5,6 @@ use std::time::Duration;
 use crate::pack::Pack;
 use crate::rng::Rng;
 
-/// Tick rate while the pet is moving.
-const MOVING_TICK: Duration = Duration::from_millis(33);
 /// Tick rate once a one-off animation is holding its last frame.
 const HELD_TICK: Duration = Duration::from_millis(250);
 
@@ -54,10 +52,11 @@ impl Sprite {
     }
 
     /// How long to sleep before the next update.
-    pub fn tick(&self, pack: &Pack, moving: bool) -> Duration {
+    /// `moving_tick` is given while the pet is changing position.
+    pub fn tick(&self, pack: &Pack, moving_tick: Option<Duration>) -> Duration {
         let animation = &pack.animations[self.animation];
-        if moving {
-            MOVING_TICK
+        if let Some(tick) = moving_tick {
+            tick
         } else if !animation.loops && self.index + 1 == animation.frames.len() {
             HELD_TICK
         } else {

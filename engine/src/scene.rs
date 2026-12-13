@@ -58,6 +58,8 @@ pub struct Scene {
     actors: Vec<Actor>,
     visible: bool,
     looked: Instant,
+    /// Time between updates of a moving pet.
+    moving_tick: Duration,
 }
 
 impl Scene {
@@ -70,6 +72,7 @@ impl Scene {
             actors: Vec::new(),
             visible: false,
             looked: Instant::now(),
+            moving_tick: Duration::from_secs(1) / 30,
         })
     }
 
@@ -81,6 +84,7 @@ impl Scene {
     /// they were. Returns a message for each pet that could not be made.
     pub fn apply(&mut self, config: &Config) -> Vec<String> {
         self.let_go();
+        self.moving_tick = Duration::from_secs(1) / config.general.move_fps;
         let mut old: HashMap<String, Actor> = self
             .actors
             .drain(..)
@@ -246,7 +250,8 @@ impl Scene {
                 if actor.press.is_some() {
                     HELD_TICK
                 } else {
-                    actor.sprite.tick(&actor.pack, actor.pet.state.moving())
+                    let moving = actor.pet.state.moving().then_some(self.moving_tick);
+                    actor.sprite.tick(&actor.pack, moving)
                 }
             })
             .min()

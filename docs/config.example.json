@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "general": { "startWithWindows": false, "hideOnFullscreen": true, "paused": false },
+  "general": { "startWithWindows": false, "hideOnFullscreen": true, "paused": false, "moveFps": 30 },
   "pets": [
     {
       "id": "biscuit",
