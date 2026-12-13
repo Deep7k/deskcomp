@@ -302,7 +302,7 @@ impl Scene {
         for actor in &mut self.actors {
             if let Some(press) = actor.press.take() {
                 if press.dragging {
-                    actor.pet.release(&self.world);
+                    actor.release(&self.world);
                 }
                 mouse::let_go();
             }
@@ -311,6 +311,15 @@ impl Scene {
 }
 
 impl Actor {
+    /// Let a held pet fall.
+    fn release(&mut self, world: &World) {
+        // From here on its position is its feet again.
+        if let Some(drop) = self.pack.hang_drop() {
+            self.pet.drag_to(self.pet.x, self.pet.y + drop);
+        }
+        self.pet.release(world);
+    }
+
     /// Turn the held button into a drag, or on release into a click.
     fn follow_mouse(&mut self, world: &World, rng: &mut Rng) {
         let Some(press) = &mut self.press else {
@@ -323,15 +332,19 @@ impl Actor {
                 self.pet.grab();
             }
             if press.dragging {
-                self.pet.drag_to(
-                    cursor.x as f32 + press.offset.0,
-                    cursor.y as f32 + press.offset.1,
-                );
+                // A hanging pet is held under the cursor; any other stays
+                // where it was relative to it.
+                let offset = match self.pack.hang_drop() {
+                    Some(_) => (0.0, 0.0),
+                    None => press.offset,
+                };
+                self.pet
+                    .drag_to(cursor.x as f32 + offset.0, cursor.y as f32 + offset.1);
             }
         }
         if !held {
             if press.dragging {
-                self.pet.release(world);
+                self.release(world);
             } else {
                 self.pet.click(rng);
             }

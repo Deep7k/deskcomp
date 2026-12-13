@@ -42,6 +42,9 @@
     "stretch": [
       "stretch"
     ],
+    "annoyed": [
+      "annoyed"
+    ],
     "reacting": [
       "play",
       "purr"
@@ -356,35 +359,35 @@
       "loop": false,
       "frames": [
         {
-          "file": "frames/sit_4.png",
+          "file": "frames/purr_0.png",
           "anchor": [
             55,
             100
           ]
         },
         {
-          "file": "frames/sit_6.png",
+          "file": "frames/purr_1.png",
           "anchor": [
             55,
             97
           ]
         },
         {
-          "file": "frames/sit_6.png",
+          "file": "frames/purr_1.png",
           "anchor": [
             55,
             97
           ]
         },
         {
-          "file": "frames/sit_6.png",
+          "file": "frames/purr_1.png",
           "anchor": [
             55,
             97
           ]
         },
         {
-          "file": "frames/sit_4.png",
+          "file": "frames/purr_0.png",
           "anchor": [
             55,
             100
@@ -465,7 +468,7 @@
       "loop": false,
       "frames": [
         {
-          "file": "frames/jump_4.png",
+          "file": "frames/fall_0.png",
           "anchor": [
             69,
             83
@@ -474,17 +477,145 @@
       ]
     },
     "held": {
-      "fps": 1,
-      "loop": false,
+      "fps": 8,
+      "loop": true,
       "frames": [
         {
-          "file": "frames/jump_3.png",
+          "file": "frames/held_0.png",
           "anchor": [
-            61,
-            85
+            43,
+            76
+          ]
+        },
+        {
+          "file": "frames/held_1.png",
+          "anchor": [
+            49,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_2.png",
+          "anchor": [
+            45,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_3.png",
+          "anchor": [
+            39,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_3.png",
+          "anchor": [
+            39,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_3.png",
+          "anchor": [
+            39,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_3.png",
+          "anchor": [
+            39,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_7.png",
+          "anchor": [
+            35,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_7.png",
+          "anchor": [
+            35,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_7.png",
+          "anchor": [
+            35,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_7.png",
+          "anchor": [
+            35,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_11.png",
+          "anchor": [
+            39,
+            66
+          ]
+        },
+        {
+          "file": "frames/held_11.png",
+          "anchor": [
+            39,
+            66
+          ]
+        },
+        {
+          "file": "frames/held_11.png",
+          "anchor": [
+            39,
+            66
+          ]
+        },
+        {
+          "file": "frames/held_11.png",
+          "anchor": [
+            39,
+            66
+          ]
+        },
+        {
+          "file": "frames/held_15.png",
+          "anchor": [
+            36,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_15.png",
+          "anchor": [
+            36,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_15.png",
+          "anchor": [
+            36,
+            55
+          ]
+        },
+        {
+          "file": "frames/held_15.png",
+          "anchor": [
+            36,
+            55
           ]
         }
-      ]
+      ],
+      "hangs": true,
+      "loop_from": 3
     },
     "play": {
       "fps": 10,
@@ -544,6 +675,54 @@
           "anchor": [
             52,
             101
+          ]
+        }
+      ]
+    },
+    "annoyed": {
+      "fps": 4,
+      "loop": false,
+      "frames": [
+        {
+          "file": "frames/annoyed_0.png",
+          "anchor": [
+            45,
+            116
+          ]
+        },
+        {
+          "file": "frames/annoyed_1.png",
+          "anchor": [
+            46,
+            112
+          ]
+        },
+        {
+          "file": "frames/annoyed_0.png",
+          "anchor": [
+            45,
+            116
+          ]
+        },
+        {
+          "file": "frames/annoyed_1.png",
+          "anchor": [
+            46,
+            112
+          ]
+        },
+        {
+          "file": "frames/annoyed_0.png",
+          "anchor": [
+            45,
+            116
+          ]
+        },
+        {
+          "file": "frames/annoyed_1.png",
+          "anchor": [
+            46,
+            112
           ]
         }
       ]

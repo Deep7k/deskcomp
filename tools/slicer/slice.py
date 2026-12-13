@@ -4,8 +4,13 @@
         --layout assets/packs/<pack>/layout.json [--preview <dir>]
 
 The sheet needs a transparent background, which may be faint and soft-edged
-(see 'solid_alpha' in the layout). Frames need not sit on an exact grid, but
+(see 'solid_alpha' in the layout), or a light colourless one, such as a painted
+checkerboard (see 'light_background'). Frames need not sit on an exact grid, but
 each row must hold the same number of them.
+
+A pack can draw some animations from further sheets, listed under 'sheets' with
+their own settings. An animation with 'hang' is one the pet is held by: its
+anchor is that fraction of the way down the character, instead of at its feet.
 """
 
 import argparse
@@ -24,6 +29,10 @@ MIN_PART = 10
 # kept even when they are fainter than the fill.
 DARK = 130
 DARK_MIN_ALPHA = 100
+# The most a painted background's red, green and blue differ from each other.
+GREY_SPREAD = 40
+# Grey at least this bright beside a keyed-out background is its blur.
+GREY_FRINGE = 110
 # Background trapped inside a character is at least this bright.
 HOLE_BRIGHTNESS = 150
 # How deep the light rim left outside an outline may be.
@@ -35,18 +44,50 @@ class SliceError(Exception):
     pass
 
 
-def harden_edges(sheet, solid_alpha, fringe_lighter_than):
+def key_out_light(sheet, lighter_than):
+    """Clear a background painted in white or light grey, wherever it shows.
+
+    Coloured pixels are kept however light, as are light specks too small to be
+    background, such as a glint in an eye. The grey blur left along the edge of
+    the background goes too, at most FRINGE_WIDTH pixels deep.
+    """
+    red, green, blue = sheet.convert("RGB").split()
+    highest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    lowest = ImageChops.darker(ImageChops.darker(red, green), blue)
+    grey = ImageChops.subtract(highest, lowest).point(lambda v: 255 if v < GREY_SPREAD else 0)
+    light = sheet.convert("L").point(lambda v: 255 if v >= lighter_than else 0)
+    candidates = sheet.copy()
+    candidates.putalpha(ImageChops.darker(grey, light))
+
+    alpha = sheet.getchannel("A")
+    pixels = alpha.load()
+    for part, _ in find_parts(candidates, 0):
+        for position in part:
+            pixels[position] = 0
+
+    blur = ImageChops.darker(
+        grey, sheet.convert("L").point(lambda v: 255 if v >= GREY_FRINGE else 0)
+    )
+    for _ in range(FRINGE_WIDTH):
+        beside_clear = alpha.filter(ImageFilter.MinFilter(3)).point(lambda v: 255 if v == 0 else 0)
+        alpha = ImageChops.subtract(alpha, ImageChops.darker(beside_clear, blur))
+    result = sheet.copy()
+    result.putalpha(alpha)
+    return result
+
+
+def harden_edges(sheet, solid_alpha, fringe_lighter_than, dark_min_alpha=DARK_MIN_ALPHA):
     """Turn soft transparency into hard edges: fully opaque or fully clear.
 
-    Keeps pixels at least `solid_alpha` opaque, plus dark ones. Then shaves off
-    the light rim left outside the outline, at most FRINGE_WIDTH pixels deep.
+    Keeps pixels at least `solid_alpha` opaque, plus dark ones at least
+    `dark_min_alpha` opaque. Then shaves off the light rim left outside the outline, at most FRINGE_WIDTH pixels deep.
     """
     alpha = sheet.getchannel("A")
     brightness = sheet.convert("L")
     solid = alpha.point(lambda value: 255 if value >= solid_alpha else 0)
     dark = ImageChops.darker(
         brightness.point(lambda value: 255 if value < DARK else 0),
-        alpha.point(lambda value: 255 if value >= DARK_MIN_ALPHA else 0),
+        alpha.point(lambda value: 255 if value >= dark_min_alpha else 0),
     )
     mask = ImageChops.lighter(solid, dark)
 
@@ -203,11 +244,30 @@ def resize(cell, scale):
     return small
 
 
+def held_frames(cells, hang):
+    """Crop frames whose anchor is where the pet is held.
+
+    It is measured from the top of the body, not of any marks above it, and the
+    same distance down in every frame, so the head stays put under the cursor.
+    """
+    bodies = [max(find_parts(cell, 0), key=lambda part: len(part[0]))[1] for cell in cells]
+    drop = round(hang * (bodies[-1][3] - bodies[-1][1]))
+    frames = []
+    for cell, (left, top, right, bottom) in zip(cells, bodies):
+        third = (bottom - top) // 3
+        band_left, _, band_right, _ = cell.crop((0, top + third, cell.width, bottom - third)).getbbox()
+        box = cell.getbbox()
+        anchor = ((band_left + band_right) // 2 - box[0], top + drop - box[1])
+        frames.append((cell.crop(box), anchor))
+    return frames
+
+
 def slice_animation(grid, name, spec):
     """Return [(cropped image, anchor)] for one animation.
 
     The anchor is the point of the cropped frame that stays fixed on screen:
-    bottom centre of the character, where its feet touch the ground.
+    bottom centre of the character, where its feet touch the ground, unless the
+    animation has 'hang'.
     """
     try:
         cells = [grid[spec["row"]][column] for column in spec["columns"]]
@@ -218,6 +278,8 @@ def slice_animation(grid, name, spec):
     # Evens out poses that the artist drew larger or smaller than the others.
     if spec.get("scale", 1) != 1:
         cells = [resize(cell, spec["scale"]) for cell in cells]
+    if "hang" in spec:
+        return held_frames(cells, spec["hang"])
 
     centre = foot_centre(cells[0])
     frames = []
@@ -239,28 +301,46 @@ def check_layout(layout):
         for name in names:
             if name not in animations:
                 raise SliceError(f"state '{state}' uses unknown animation '{name}'")
+    for name, spec in animations.items():
+        if spec.get("sheet") is not None and spec["sheet"] not in layout.get("sheets", {}):
+            raise SliceError(f"animation '{name}' uses unknown sheet '{spec['sheet']}'")
+
+
+def load_grid(path, settings):
+    """Return the cells of one sheet, cleaned up as its settings ask."""
+    sheet = Image.open(path).convert("RGBA")
+    if "light_background" in settings:
+        sheet = key_out_light(sheet, settings["light_background"])
+    if sheet.getchannel("A").getextrema()[0] == 255:
+        raise SliceError("the sheet has no transparency")
+    if "solid_alpha" in settings:
+        sheet = harden_edges(
+            sheet,
+            settings["solid_alpha"],
+            settings.get("fringe_lighter_than", 256),
+            # A dark character on a dark haze needs this raised, or the haze stays.
+            settings.get("dark_min_alpha", DARK_MIN_ALPHA),
+        )
+    if "holes" in settings:
+        sheet = clear_holes(sheet, settings["holes"])
+    return extract_cells(sheet, settings)
 
 
 def slice_sheet(sheet_path, layout_path):
     """Write frames/ and manifest.json next to the sheet. Return the manifest."""
     layout = json.loads(Path(layout_path).read_text(encoding="utf-8"))
     check_layout(layout)
-    sheet = Image.open(sheet_path).convert("RGBA")
-    if sheet.getchannel("A").getextrema()[0] == 255:
-        raise SliceError("the sheet has no transparency")
-    if "solid_alpha" in layout:
-        sheet = harden_edges(sheet, layout["solid_alpha"], layout.get("fringe_lighter_than", 256))
-    if "holes" in layout:
-        sheet = clear_holes(sheet, layout["holes"])
-    grid = extract_cells(sheet, layout)
+    pack = Path(sheet_path).parent
+    grids = {None: load_grid(sheet_path, layout)}
+    for name, settings in layout.get("sheets", {}).items():
+        grids[name] = load_grid(pack / settings["file"], settings)
 
     # Slice everything before touching the disk, so an error leaves the old output.
     sliced = {
-        name: slice_animation(grid, name, spec)
+        name: slice_animation(grids[spec.get("sheet")], name, spec)
         for name, spec in layout["animations"].items()
     }
 
-    pack = Path(sheet_path).parent
     frames_dir = pack / "frames"
     frames_dir.mkdir(exist_ok=True)
     for old in frames_dir.glob("*.png"):
@@ -271,13 +351,17 @@ def slice_sheet(sheet_path, layout_path):
     for name, frames in sliced.items():
         entries = []
         for index, (image, anchor) in enumerate(frames):
-            key = (image.size, image.tobytes())
+            key = (image.size, anchor, image.tobytes())
             if key not in written:
                 written[key] = f"frames/{name}_{index}.png"
                 image.save(pack / written[key], optimize=True)
             entries.append({"file": written[key], "anchor": list(anchor)})
         spec = layout["animations"][name]
         animations[name] = {"fps": spec["fps"], "loop": spec["loop"], "frames": entries}
+        if "hang" in spec:
+            animations[name]["hangs"] = True
+        if "loop_from" in spec:
+            animations[name]["loop_from"] = spec["loop_from"]
 
     manifest = {
         "version": 1,

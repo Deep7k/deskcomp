@@ -20,6 +20,9 @@ const HOP_CLEARANCE: f32 = 60.0;
 const LANDING_TIME: f32 = 0.3;
 const STRETCH_TIME: f32 = 0.8;
 const REACTION_TIME: f32 = 1.2;
+/// Falling further than this from the user's hand is taken badly.
+const HIGH_DROP: f32 = 250.0;
+const ANNOYED_TIME: f32 = 2.0;
 /// The little jump a click can cause.
 const HOP_HEIGHT: f32 = 45.0;
 /// The cursor is "near" within this far to either side, and this far above.
@@ -90,6 +93,8 @@ pub enum State {
     Reacting(f32),
     /// Held by the mouse.
     Grabbed,
+    /// Complaining after being dropped from high up.
+    Annoyed(f32),
 }
 
 impl State {
@@ -110,6 +115,7 @@ impl State {
             State::Chase(_) => "chase",
             State::Reacting(_) => "reacting",
             State::Grabbed => "grabbed",
+            State::Annoyed(_) => "annoyed",
         }
     }
 
@@ -134,7 +140,8 @@ impl State {
             | State::Stretch(left)
             | State::Landing(left)
             | State::Chase(left)
-            | State::Reacting(left) => Some(left),
+            | State::Reacting(left)
+            | State::Annoyed(left) => Some(left),
             State::Jump { .. } | State::Airborne { .. } | State::Grabbed => None,
         }
     }
@@ -166,6 +173,8 @@ pub struct Pet {
     chase_cooldown: f32,
     /// Picked up while asleep, so it must stretch once it is down.
     woken: bool,
+    /// Where the user let go, until the pet has landed.
+    dropped_from: Option<f32>,
 }
 
 impl Pet {
@@ -184,6 +193,7 @@ impl Pet {
             near_for: 0.0,
             chase_cooldown: 0.0,
             woken: false,
+            dropped_from: None,
         }
     }
 
@@ -269,6 +279,7 @@ impl Pet {
     pub fn grab(&mut self) {
         self.woken |= matches!(self.state, State::Sleep(_));
         self.state = State::Grabbed;
+        self.dropped_from = None;
     }
 
     /// Move a held pet so its feet are at the point.
@@ -283,6 +294,7 @@ impl Pet {
             vy: 0.0,
             jumped: false,
         };
+        self.dropped_from = Some(self.y);
         self.rescue(world);
     }
 
@@ -290,7 +302,11 @@ impl Pet {
         match self.state {
             // Sleep always exits through a stretch.
             State::Sleep(_) => self.state = State::Stretch(STRETCH_TIME),
-            State::Jump { .. } | State::Airborne { .. } | State::Landing(_) | State::Grabbed => {}
+            State::Jump { .. }
+            | State::Airborne { .. }
+            | State::Landing(_)
+            | State::Grabbed
+            | State::Annoyed(_) => {}
             _ if rng.unit() < 0.35 => {
                 self.state = State::Jump {
                     windup: JUMP_WINDUP,
@@ -371,13 +387,23 @@ impl Pet {
         match self.state {
             // Waking up always means stretching first.
             State::Sleep(_) => State::Stretch(STRETCH_TIME),
-            State::Landing(_) if self.woken => {
+            State::Landing(_)
+                if self
+                    .dropped_from
+                    .take()
+                    .is_some_and(|from| self.y - from > HIGH_DROP) =>
+            {
+                State::Annoyed(ANNOYED_TIME)
+            }
+            State::Landing(_) | State::Annoyed(_) if self.woken => {
                 self.woken = false;
                 State::Stretch(STRETCH_TIME)
             }
-            State::Stretch(_) | State::Landing(_) | State::Reacting(_) | State::Chase(_) => {
-                State::Idle(rng.range(2.0, 5.0))
-            }
+            State::Stretch(_)
+            | State::Landing(_)
+            | State::Reacting(_)
+            | State::Chase(_)
+            | State::Annoyed(_) => State::Idle(rng.range(2.0, 5.0)),
             from => self.choose(from, rng),
         }
     }
@@ -799,6 +825,21 @@ mod tests {
         pet.release(&world);
         run(&mut pet, &world, 3.0, |pet| pet.state.name() == "land");
         assert_eq!((pet.area, pet.y), (1, 600.0));
+    }
+
+    #[test]
+    fn only_a_drop_from_high_up_annoys_the_pet() {
+        let world = world(&[area(0.0, 800.0)]);
+        for (height, annoyed) in [(HIGH_DROP + 50.0, true), (HIGH_DROP - 50.0, false)] {
+            let mut pet = pet_in(&world, State::Idle(5.0), 500.0, Heading::Left);
+            pet.grab();
+            pet.drag_to(500.0, 800.0 - height);
+            pet.release(&world);
+            run(&mut pet, &world, 3.0, |pet| pet.state.name() == "land");
+            run(&mut pet, &world, 1.0, |pet| pet.state.name() != "land");
+            assert_eq!(pet.state.name() == "annoyed", annoyed, "from {height}");
+            run(&mut pet, &world, 3.0, |pet| pet.state.name() == "idle");
+        }
     }
 
     #[test]

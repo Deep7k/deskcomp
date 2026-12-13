@@ -6,6 +6,7 @@
   "solid_alpha": 200,
   "fringe_lighter_than": 170,
   "holes": [[237, 503], [262, 503]],
+  "sheets": { "hang": { "file": "hang.png", "grid": [8, 1], "solid_alpha": 235, "dark_min_alpha": 235 } },
   "states": {
     "idle": ["idle"],
     "walk": ["walk"],
@@ -20,6 +21,7 @@
     "play": ["play"],
     "sleep": ["sleep"],
     "stretch": ["stretch"],
+    "annoyed": ["annoyed"],
     "reacting": ["play", "purr"]
   },
   "animations": {
@@ -32,8 +34,9 @@
     "jump": { "row": 5, "columns": [0, 1, 2, 3, 4], "fps": 10, "loop": false },
     "land": { "row": 5, "columns": [5, 6, 7], "fps": 10, "loop": false },
     "fall": { "row": 5, "columns": [4], "fps": 1, "loop": false },
-    "held": { "row": 5, "columns": [3], "fps": 1, "loop": false },
+    "held": { "sheet": "hang", "row": 0, "columns": [1, 2, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7], "fps": 8, "loop": true, "loop_from": 3, "hang": 0.3, "scale": 0.58 },
     "play": { "row": 6, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": true, "scale": 0.9 },
+    "annoyed": { "row": 6, "columns": [4, 5, 4, 5, 4, 5], "fps": 4, "loop": false, "scale": 0.9 },
     "stretch": { "row": 7, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": false }
   }
 }

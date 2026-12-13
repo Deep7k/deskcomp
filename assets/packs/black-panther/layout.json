@@ -1,0 +1,40 @@
+{
+  "name": "Black panther",
+  "facing": "left",
+  "grid": [8, 8],
+  "solid_alpha": 235,
+  "dark_min_alpha": 235,
+  "sheets": { "hang": { "file": "hang.png", "grid": [8, 1], "light_background": 180, "solid_alpha": 255, "dark_min_alpha": 255 } },
+  "states": {
+    "idle": ["idle"],
+    "walk": ["walk"],
+    "run": ["run"],
+    "chase": ["run"],
+    "jump": ["jump"],
+    "falling": ["fall"],
+    "land": ["land"],
+    "grabbed": ["held"],
+    "sit": ["sit"],
+    "groom": ["play"],
+    "play": ["play"],
+    "sleep": ["sleep"],
+    "stretch": ["stretch"],
+    "annoyed": ["annoyed"],
+    "reacting": ["play", "purr"]
+  },
+  "animations": {
+    "idle": { "row": 0, "columns": [0, 1, 2, 3, 4, 5, 6], "fps": 8, "loop": true, "scale": 0.9 },
+    "walk": { "row": 1, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": true },
+    "run": { "row": 2, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": true },
+    "sit": { "row": 3, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": false, "scale": 0.9 },
+    "sleep": { "row": 4, "columns": [2, 3, 4, 5, 6, 7], "fps": 2, "loop": true },
+    "purr": { "row": 3, "columns": [0, 5, 6, 6, 5], "fps": 4, "loop": false, "scale": 0.9 },
+    "jump": { "row": 5, "columns": [0, 1, 2, 3, 4], "fps": 10, "loop": false },
+    "land": { "row": 5, "columns": [5, 6, 7], "fps": 10, "loop": false },
+    "fall": { "row": 5, "columns": [4], "fps": 1, "loop": false },
+    "held": { "sheet": "hang", "row": 0, "columns": [1, 2, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7], "fps": 8, "loop": true, "loop_from": 3, "hang": 0.3, "scale": 0.58 },
+    "play": { "row": 6, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": true, "scale": 0.9 },
+    "annoyed": { "row": 6, "columns": [4, 5, 4, 5, 4, 5], "fps": 4, "loop": false, "scale": 0.9 },
+    "stretch": { "row": 7, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": false }
+  }
+}

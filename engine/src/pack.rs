@@ -11,7 +11,8 @@ use serde::Deserialize;
 pub struct Frame {
     pub width: i32,
     pub height: i32,
-    /// The pixel that stays fixed on screen: bottom centre, at the feet.
+    /// The pixel that stays fixed on screen: bottom centre at the feet, or where
+    /// a hanging pet is held.
     pub anchor: (i32, i32),
     /// Premultiplied BGRA, top row first.
     pub pixels: Vec<u32>,
@@ -21,6 +22,10 @@ pub struct Animation {
     pub fps: f32,
     /// Whether it starts over, or holds its last frame.
     pub loops: bool,
+    /// Where a looping animation starts over, so a lead-in plays only once.
+    pub loop_from: usize,
+    /// The anchor is where the pet is held, not its feet.
+    pub hangs: bool,
     /// Indices into `Pack::frames`.
     pub frames: Vec<usize>,
 }
@@ -55,6 +60,10 @@ struct ManifestAnimation {
     fps: f32,
     #[serde(default, rename = "loop")]
     loops: bool,
+    #[serde(default)]
+    loop_from: usize,
+    #[serde(default)]
+    hangs: bool,
     frames: Vec<ManifestFrame>,
 }
 
@@ -95,6 +104,8 @@ impl Pack {
             animations.push(Animation {
                 fps: animation.fps,
                 loops: animation.loops,
+                loop_from: animation.loop_from.min(indices.len() - 1),
+                hangs: animation.hangs,
                 frames: indices,
             });
         }
@@ -118,6 +129,16 @@ impl Pack {
             states,
             idle: [idle],
         })
+    }
+
+    /// For a pet that hangs while held: how far its lowest point is below where
+    /// it is held. `None` if it is carried by its feet.
+    pub fn hang_drop(&self) -> Option<f32> {
+        let animation = &self.animations[self.animations_for("grabbed")[0]];
+        let frame = &self.frames[*animation.frames.last()?];
+        animation
+            .hangs
+            .then(|| (frame.height - frame.anchor.1) as f32)
     }
 
     /// The animations for a state, never empty. Falls back to idle.
@@ -185,6 +206,28 @@ mod tests {
         assert_ne!(pack.animations_for("sleep"), pack.animations_for("idle"));
         for frame in &pack.frames {
             assert_eq!(frame.pixels.len(), (frame.width * frame.height) as usize);
+        }
+    }
+
+    #[test]
+    fn the_bundled_pets_hang_from_the_cursor() {
+        for name in ["orange-cream-cat", "black-panther"] {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../assets/packs")
+                .join(name);
+            let pack = Pack::load(&dir, 1.0).unwrap();
+            let held = &pack.animations[pack.animations_for("grabbed")[0]];
+            assert!(held.loops && held.loop_from > 0, "{name}");
+            assert!(pack.hang_drop().is_some_and(|drop| drop > 40.0), "{name}");
+        }
+    }
+
+    #[test]
+    fn every_bundled_pack_loads() {
+        let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/packs");
+        for entry in std::fs::read_dir(packs).unwrap() {
+            let dir = entry.unwrap().path();
+            Pack::load(&dir, 1.0).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
         }
     }
 

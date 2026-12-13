@@ -41,7 +41,7 @@ impl Sprite {
             if self.index + 1 < animation.frames.len() {
                 self.index += 1;
             } else if animation.loops {
-                self.index = 0;
+                self.index = animation.loop_from;
             }
         }
     }

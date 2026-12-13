@@ -86,6 +86,54 @@ class SliceTests(unittest.TestCase):
         self.assertEqual(image.size, (60, 70))  # the faint dark outline is kept
         self.assertEqual(image.getpixel((30, 35)), (250, 245, 240, 255))
 
+    def test_a_dark_haze_is_removed_when_outlines_need_more_opacity(self):
+        def on_haze(draw):
+            draw.rectangle((20, 30, 59, 89), fill=(40, 40, 40, 255))
+
+        frame, = self.slice(
+            [[]], (30, 30, 30, 150), on_haze, solid_alpha=235, dark_min_alpha=235
+        )
+        self.assertEqual(self.open(frame).size, (40, 60))
+
+    def test_a_held_animation_from_another_sheet_is_anchored_where_it_is_held(self):
+        hanging = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(hanging)
+        draw.rectangle((30, 20, 69, 99), fill="orange")  # 40 x 80
+        draw.rectangle((75, 5, 80, 12), fill="yellow")  # a mark above the head
+        hanging.save(self.folder / "hang.png")
+        held = {
+            "sheet": "hang", "row": 0, "columns": [0], "fps": 8, "loop": True,
+            "loop_from": 0, "hang": 0.25,
+        }
+        idle = {"row": 0, "columns": [0], "fps": 8, "loop": True}
+        self.slice(
+            [[BODY]],
+            sheets={"hang": {"file": "hang.png", "grid": [1, 1]}},
+            animations={"idle": idle, "held": held},
+        )
+        manifest = json.loads((self.folder / "manifest.json").read_text(encoding="utf-8"))
+        written = manifest["animations"]["held"]
+        self.assertTrue(written["hangs"])
+        self.assertEqual(written["loop_from"], 0)
+        # The frame starts at the mark, 15 above the head; held 20 below the head.
+        self.assertEqual(written["frames"][0]["anchor"], [20, 35])
+
+    def test_a_painted_checkerboard_is_removed(self):
+        def checks(draw):
+            for x in range(0, CELL, 10):
+                for y in range(0, CELL, 10):
+                    shade = "white" if (x + y) % 20 else (235, 235, 235)
+                    draw.rectangle((x, y, x + 9, y + 9), fill=shade)
+            draw.rectangle((20, 30, 59, 89), fill=(40, 40, 40))
+            draw.rectangle((30, 40, 31, 41), fill="white")  # a glint, kept
+            draw.rectangle((40, 50, 49, 59), fill=(250, 220, 40))  # light but coloured
+
+        frame, = self.slice([[]], draw_extra=checks, light_background=180)
+        image = self.open(frame)
+        self.assertEqual(image.size, (40, 60))
+        self.assertEqual(image.getpixel((10, 10)), (255, 255, 255, 255))
+        self.assertEqual(image.getpixel((25, 25)), (250, 220, 40, 255))
+
     def test_a_named_hole_is_cleared(self):
         def ring(draw):
             draw.rectangle((20, 30, 59, 89), fill="black")
