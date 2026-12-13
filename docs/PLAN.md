@@ -49,5 +49,5 @@ After each phase from 2 on, check idle CPU (0.0%) and that the working set stays
 | 5 | Interaction | Click reactions, drag and drop, cursor chase | Dragging works and typing is never interrupted |
 | 6 | Suppression | Fullscreen, lock and display-off handling | Ticking stops fully; memory stays flat over several hours |
 | 7 | Config | `config.json`, reload message, several pets, full tray menu, single instance | Editing the file and reloading updates pets live |
-| 8 | Manager | Pet list, behaviour settings, pack picker, start with Windows | Changes apply live and the process exits on close |
+| 8 | Manager | Pet list, behaviour settings, size setting, performance settings, pack picker, start with Windows | Changes apply live and the process exits on close |
 | Later | Extras | Slicer in the manager, walking on window tops, more characters | |
