@@ -1,0 +1,11 @@
+resources
+
+# Rust
+target/
+
+# .NET
+bin/
+obj/
+
+# Python
+__pycache__/
