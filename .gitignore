@@ -9,3 +9,6 @@ obj/
 
 # Python
 __pycache__/
+
+# Slicer preview GIFs
+tools/slicer/preview/

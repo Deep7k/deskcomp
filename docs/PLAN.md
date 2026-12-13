@@ -31,7 +31,7 @@ A new character is a new folder in `assets/packs/`, with no engine code changes.
 - 8 x 8 grid of 192 x 160 cells, already transparent. No background removal needed for this sheet.
 - Walking and running face left.
 - `sitting` is a sit-down transition and `stretching` is a one-off, so neither should loop.
-- The "z" appears in only one sleep frame. Drop it or add it to more frames.
+- The "z" is drawn in only one sleep frame, so the slicer copies it into three frames, rising. The last sleep frame (eyes open) is left out.
 - There is no art for Falling, Grabbed, Reacting or Chase. These reuse other animations.
 - Cropped frames for one direction take about 3.3 MB at scale 1.0.
 

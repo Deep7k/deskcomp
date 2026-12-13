@@ -1,0 +1,564 @@
+{
+  "version": 1,
+  "name": "Orange cream cat",
+  "facing": "left",
+  "states": {
+    "idle": [
+      "idle"
+    ],
+    "walk": [
+      "walk"
+    ],
+    "run": [
+      "run"
+    ],
+    "chase": [
+      "run"
+    ],
+    "jump": [
+      "jump"
+    ],
+    "falling": [
+      "fall"
+    ],
+    "grabbed": [
+      "held"
+    ],
+    "sit": [
+      "sit"
+    ],
+    "groom": [
+      "play"
+    ],
+    "play": [
+      "play"
+    ],
+    "sleep": [
+      "sleep"
+    ],
+    "stretch": [
+      "stretch"
+    ],
+    "reacting": [
+      "play",
+      "jump"
+    ]
+  },
+  "animations": {
+    "idle": {
+      "fps": 8,
+      "loop": true,
+      "frames": [
+        {
+          "file": "frames/idle_0.png",
+          "anchor": [
+            70,
+            117
+          ]
+        },
+        {
+          "file": "frames/idle_1.png",
+          "anchor": [
+            68,
+            117
+          ]
+        },
+        {
+          "file": "frames/idle_2.png",
+          "anchor": [
+            67,
+            117
+          ]
+        },
+        {
+          "file": "frames/idle_3.png",
+          "anchor": [
+            68,
+            117
+          ]
+        },
+        {
+          "file": "frames/idle_4.png",
+          "anchor": [
+            69,
+            117
+          ]
+        },
+        {
+          "file": "frames/idle_5.png",
+          "anchor": [
+            69,
+            117
+          ]
+        },
+        {
+          "file": "frames/idle_6.png",
+          "anchor": [
+            69,
+            117
+          ]
+        },
+        {
+          "file": "frames/idle_7.png",
+          "anchor": [
+            69,
+            117
+          ]
+        }
+      ]
+    },
+    "walk": {
+      "fps": 10,
+      "loop": true,
+      "frames": [
+        {
+          "file": "frames/walk_0.png",
+          "anchor": [
+            76,
+            103
+          ]
+        },
+        {
+          "file": "frames/walk_1.png",
+          "anchor": [
+            75,
+            103
+          ]
+        },
+        {
+          "file": "frames/walk_2.png",
+          "anchor": [
+            74,
+            102
+          ]
+        },
+        {
+          "file": "frames/walk_3.png",
+          "anchor": [
+            75,
+            103
+          ]
+        },
+        {
+          "file": "frames/walk_4.png",
+          "anchor": [
+            77,
+            102
+          ]
+        },
+        {
+          "file": "frames/walk_5.png",
+          "anchor": [
+            76,
+            103
+          ]
+        },
+        {
+          "file": "frames/walk_6.png",
+          "anchor": [
+            74,
+            104
+          ]
+        },
+        {
+          "file": "frames/walk_7.png",
+          "anchor": [
+            76,
+            103
+          ]
+        }
+      ]
+    },
+    "run": {
+      "fps": 10,
+      "loop": true,
+      "frames": [
+        {
+          "file": "frames/run_0.png",
+          "anchor": [
+            76,
+            100
+          ]
+        },
+        {
+          "file": "frames/run_1.png",
+          "anchor": [
+            76,
+            98
+          ]
+        },
+        {
+          "file": "frames/run_2.png",
+          "anchor": [
+            79,
+            94
+          ]
+        },
+        {
+          "file": "frames/run_3.png",
+          "anchor": [
+            80,
+            83
+          ]
+        },
+        {
+          "file": "frames/run_4.png",
+          "anchor": [
+            79,
+            83
+          ]
+        },
+        {
+          "file": "frames/run_5.png",
+          "anchor": [
+            74,
+            86
+          ]
+        },
+        {
+          "file": "frames/run_6.png",
+          "anchor": [
+            75,
+            91
+          ]
+        },
+        {
+          "file": "frames/run_7.png",
+          "anchor": [
+            73,
+            91
+          ]
+        }
+      ]
+    },
+    "sit": {
+      "fps": 10,
+      "loop": false,
+      "frames": [
+        {
+          "file": "frames/sit_0.png",
+          "anchor": [
+            65,
+            93
+          ]
+        },
+        {
+          "file": "frames/sit_1.png",
+          "anchor": [
+            66,
+            92
+          ]
+        },
+        {
+          "file": "frames/sit_2.png",
+          "anchor": [
+            64,
+            95
+          ]
+        },
+        {
+          "file": "frames/sit_3.png",
+          "anchor": [
+            62,
+            101
+          ]
+        },
+        {
+          "file": "frames/sit_4.png",
+          "anchor": [
+            63,
+            102
+          ]
+        },
+        {
+          "file": "frames/sit_5.png",
+          "anchor": [
+            63,
+            102
+          ]
+        },
+        {
+          "file": "frames/sit_6.png",
+          "anchor": [
+            64,
+            99
+          ]
+        },
+        {
+          "file": "frames/sit_7.png",
+          "anchor": [
+            62,
+            101
+          ]
+        }
+      ]
+    },
+    "sleep": {
+      "fps": 2,
+      "loop": true,
+      "frames": [
+        {
+          "file": "frames/sleep_0.png",
+          "anchor": [
+            71,
+            76
+          ]
+        },
+        {
+          "file": "frames/sleep_1.png",
+          "anchor": [
+            66,
+            71
+          ]
+        },
+        {
+          "file": "frames/sleep_2.png",
+          "anchor": [
+            69,
+            86
+          ]
+        },
+        {
+          "file": "frames/sleep_3.png",
+          "anchor": [
+            67,
+            94
+          ]
+        },
+        {
+          "file": "frames/sleep_4.png",
+          "anchor": [
+            67,
+            102
+          ]
+        },
+        {
+          "file": "frames/sleep_5.png",
+          "anchor": [
+            66,
+            71
+          ]
+        },
+        {
+          "file": "frames/sleep_6.png",
+          "anchor": [
+            67,
+            71
+          ]
+        }
+      ]
+    },
+    "jump": {
+      "fps": 10,
+      "loop": false,
+      "frames": [
+        {
+          "file": "frames/jump_0.png",
+          "anchor": [
+            59,
+            111
+          ]
+        },
+        {
+          "file": "frames/jump_1.png",
+          "anchor": [
+            59,
+            92
+          ]
+        },
+        {
+          "file": "frames/jump_2.png",
+          "anchor": [
+            60,
+            114
+          ]
+        },
+        {
+          "file": "frames/jump_3.png",
+          "anchor": [
+            66,
+            85
+          ]
+        },
+        {
+          "file": "frames/jump_4.png",
+          "anchor": [
+            74,
+            81
+          ]
+        },
+        {
+          "file": "frames/jump_5.png",
+          "anchor": [
+            63,
+            91
+          ]
+        },
+        {
+          "file": "frames/jump_6.png",
+          "anchor": [
+            60,
+            99
+          ]
+        },
+        {
+          "file": "frames/jump_7.png",
+          "anchor": [
+            58,
+            109
+          ]
+        }
+      ]
+    },
+    "fall": {
+      "fps": 1,
+      "loop": false,
+      "frames": [
+        {
+          "file": "frames/jump_4.png",
+          "anchor": [
+            67,
+            81
+          ]
+        }
+      ]
+    },
+    "held": {
+      "fps": 1,
+      "loop": false,
+      "frames": [
+        {
+          "file": "frames/jump_3.png",
+          "anchor": [
+            59,
+            85
+          ]
+        }
+      ]
+    },
+    "play": {
+      "fps": 10,
+      "loop": true,
+      "frames": [
+        {
+          "file": "frames/play_0.png",
+          "anchor": [
+            56,
+            115
+          ]
+        },
+        {
+          "file": "frames/play_1.png",
+          "anchor": [
+            61,
+            117
+          ]
+        },
+        {
+          "file": "frames/play_2.png",
+          "anchor": [
+            60,
+            122
+          ]
+        },
+        {
+          "file": "frames/play_3.png",
+          "anchor": [
+            56,
+            122
+          ]
+        },
+        {
+          "file": "frames/play_4.png",
+          "anchor": [
+            58,
+            122
+          ]
+        },
+        {
+          "file": "frames/play_5.png",
+          "anchor": [
+            67,
+            121
+          ]
+        },
+        {
+          "file": "frames/play_6.png",
+          "anchor": [
+            55,
+            117
+          ]
+        },
+        {
+          "file": "frames/play_7.png",
+          "anchor": [
+            59,
+            112
+          ]
+        }
+      ]
+    },
+    "stretch": {
+      "fps": 10,
+      "loop": false,
+      "frames": [
+        {
+          "file": "frames/stretch_0.png",
+          "anchor": [
+            66,
+            109
+          ]
+        },
+        {
+          "file": "frames/stretch_1.png",
+          "anchor": [
+            69,
+            99
+          ]
+        },
+        {
+          "file": "frames/stretch_2.png",
+          "anchor": [
+            81,
+            97
+          ]
+        },
+        {
+          "file": "frames/stretch_3.png",
+          "anchor": [
+            84,
+            114
+          ]
+        },
+        {
+          "file": "frames/stretch_4.png",
+          "anchor": [
+            91,
+            113
+          ]
+        },
+        {
+          "file": "frames/stretch_5.png",
+          "anchor": [
+            85,
+            115
+          ]
+        },
+        {
+          "file": "frames/stretch_6.png",
+          "anchor": [
+            63,
+            114
+          ]
+        },
+        {
+          "file": "frames/stretch_7.png",
+          "anchor": [
+            67,
+            111
+          ]
+        }
+      ]
+    }
+  }
+}
