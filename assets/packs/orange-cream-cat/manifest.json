@@ -21,6 +21,9 @@
     "falling": [
       "fall"
     ],
+    "land": [
+      "land"
+    ],
     "grabbed": [
       "held"
     ],
@@ -52,57 +55,57 @@
         {
           "file": "frames/idle_0.png",
           "anchor": [
-            72,
-            122
+            61,
+            103
           ]
         },
         {
           "file": "frames/idle_1.png",
           "anchor": [
-            71,
-            121
+            61,
+            102
           ]
         },
         {
           "file": "frames/idle_2.png",
           "anchor": [
-            70,
-            121
+            60,
+            102
           ]
         },
         {
           "file": "frames/idle_3.png",
           "anchor": [
-            70,
-            121
+            60,
+            102
           ]
         },
         {
           "file": "frames/idle_4.png",
           "anchor": [
-            71,
-            121
+            61,
+            102
           ]
         },
         {
           "file": "frames/idle_5.png",
           "anchor": [
-            71,
-            122
+            60,
+            103
           ]
         },
         {
           "file": "frames/idle_6.png",
           "anchor": [
-            71,
-            121
+            61,
+            102
           ]
         },
         {
           "file": "frames/idle_7.png",
           "anchor": [
-            71,
-            120
+            60,
+            102
           ]
         }
       ]
@@ -238,57 +241,57 @@
         {
           "file": "frames/sit_0.png",
           "anchor": [
-            67,
-            103
+            61,
+            93
           ]
         },
         {
           "file": "frames/sit_1.png",
           "anchor": [
-            68,
-            102
+            62,
+            92
           ]
         },
         {
           "file": "frames/sit_2.png",
           "anchor": [
-            66,
-            104
+            60,
+            94
           ]
         },
         {
           "file": "frames/sit_3.png",
           "anchor": [
-            65,
-            110
+            59,
+            99
           ]
         },
         {
           "file": "frames/sit_4.png",
           "anchor": [
-            64,
-            111
+            58,
+            100
           ]
         },
         {
           "file": "frames/sit_5.png",
           "anchor": [
-            66,
-            111
+            59,
+            100
           ]
         },
         {
           "file": "frames/sit_6.png",
           "anchor": [
-            66,
-            108
+            60,
+            97
           ]
         },
         {
           "file": "frames/sit_7.png",
           "anchor": [
-            66,
-            108
+            59,
+            97
           ]
         }
       ]
@@ -386,25 +389,31 @@
             78,
             83
           ]
-        },
+        }
+      ]
+    },
+    "land": {
+      "fps": 10,
+      "loop": false,
+      "frames": [
         {
-          "file": "frames/jump_5.png",
+          "file": "frames/land_0.png",
           "anchor": [
-            63,
+            58,
             91
           ]
         },
         {
-          "file": "frames/jump_6.png",
+          "file": "frames/land_1.png",
           "anchor": [
-            60,
+            54,
             99
           ]
         },
         {
-          "file": "frames/jump_7.png",
+          "file": "frames/land_2.png",
           "anchor": [
-            58,
+            53,
             109
           ]
         }
@@ -443,57 +452,57 @@
         {
           "file": "frames/play_0.png",
           "anchor": [
-            56,
-            115
+            51,
+            103
           ]
         },
         {
           "file": "frames/play_1.png",
           "anchor": [
-            61,
-            117
+            55,
+            105
           ]
         },
         {
           "file": "frames/play_2.png",
           "anchor": [
-            60,
-            122
+            55,
+            110
           ]
         },
         {
           "file": "frames/play_3.png",
           "anchor": [
-            56,
-            128
+            51,
+            115
           ]
         },
         {
           "file": "frames/play_4.png",
           "anchor": [
-            58,
-            129
+            53,
+            116
           ]
         },
         {
           "file": "frames/play_5.png",
           "anchor": [
-            68,
-            124
+            62,
+            112
           ]
         },
         {
           "file": "frames/play_6.png",
           "anchor": [
-            57,
-            118
+            51,
+            106
           ]
         },
         {
           "file": "frames/play_7.png",
           "anchor": [
-            58,
-            112
+            52,
+            101
           ]
         }
       ]

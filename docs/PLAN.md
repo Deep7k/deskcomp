@@ -32,6 +32,7 @@ A new character is a new folder in `assets/packs/`, with no engine code changes.
 - The background is faint and soft-edged. The slicer cuts on alpha, keeps dark outlines and trims the light rim.
 - Walking and running face left.
 - `sitting` is a sit-down transition and `stretching` is a one-off, so neither should loop.
+- The sitting poses (idle, sit, play) are drawn larger than the rest, so the layout scales them down.
 - The last sleep frame (eyes open) is left out.
 - There is no art for Falling, Grabbed, Reacting or Chase. These reuse other animations.
 

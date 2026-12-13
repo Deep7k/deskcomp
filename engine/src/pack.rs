@@ -17,6 +17,8 @@ pub struct Frame {
 
 pub struct Animation {
     pub fps: f32,
+    /// Whether it starts over, or holds its last frame.
+    pub loops: bool,
     /// Indices into `Pack::frames`.
     pub frames: Vec<usize>,
 }
@@ -25,13 +27,18 @@ pub struct Pack {
     /// Which way the art looks. The other direction is mirrored when drawn.
     pub faces_left: bool,
     pub frames: Vec<Frame>,
-    pub animations: HashMap<String, Animation>,
+    pub animations: Vec<Animation>,
+    /// Pet state name to the animations that may play for it.
+    states: HashMap<String, Vec<usize>>,
+    idle: [usize; 1],
 }
 
 #[derive(Deserialize)]
 struct Manifest {
     facing: Facing,
     animations: HashMap<String, ManifestAnimation>,
+    #[serde(default)]
+    states: HashMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -44,6 +51,8 @@ enum Facing {
 #[derive(Deserialize)]
 struct ManifestAnimation {
     fps: f32,
+    #[serde(default, rename = "loop")]
+    loops: bool,
     frames: Vec<ManifestFrame>,
 }
 
@@ -60,7 +69,8 @@ impl Pack {
 
         let mut frames = Vec::new();
         let mut loaded: HashMap<String, usize> = HashMap::new();
-        let mut animations = HashMap::new();
+        let mut animations = Vec::new();
+        let mut names: HashMap<String, usize> = HashMap::new();
         for (name, animation) in manifest.animations {
             if animation.frames.is_empty() || animation.fps <= 0.0 {
                 return Err(format!("animation '{name}' needs frames and a positive fps").into());
@@ -78,23 +88,41 @@ impl Pack {
                 };
                 indices.push(index);
             }
-            animations.insert(
-                name,
-                Animation {
-                    fps: animation.fps,
-                    frames: indices,
-                },
-            );
+            names.insert(name, animations.len());
+            animations.push(Animation {
+                fps: animation.fps,
+                loops: animation.loops,
+                frames: indices,
+            });
         }
 
-        if !animations.contains_key("idle") {
+        let Some(&idle) = names.get("idle") else {
             return Err("the pack has no 'idle' animation".into());
+        };
+        let mut states = HashMap::new();
+        for (state, wanted) in manifest.states {
+            let found = wanted
+                .iter()
+                .map(|name| names.get(name).copied())
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| format!("state '{state}' uses an unknown animation"))?;
+            states.insert(state, found);
         }
         Ok(Pack {
             faces_left: manifest.facing == Facing::Left,
             frames,
             animations,
+            states,
+            idle: [idle],
         })
+    }
+
+    /// The animations for a state, never empty. Falls back to idle.
+    pub fn animations_for(&self, state: &str) -> &[usize] {
+        match self.states.get(state) {
+            Some(list) if !list.is_empty() => list,
+            _ => &self.idle,
+        }
     }
 }
 
@@ -130,7 +158,11 @@ mod tests {
     fn loads_the_bundled_cat_pack() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/packs/orange-cream-cat");
         let pack = Pack::load(&dir).unwrap();
-        assert_eq!(pack.animations["idle"].frames.len(), 8);
+        let idle = &pack.animations[pack.animations_for("idle")[0]];
+        assert_eq!((idle.frames.len(), idle.loops), (8, true));
+        // A state the pack does not mention falls back to idle.
+        assert_eq!(pack.animations_for("dance"), pack.animations_for("idle"));
+        assert_ne!(pack.animations_for("sleep"), pack.animations_for("idle"));
         for frame in &pack.frames {
             assert_eq!(frame.pixels.len(), (frame.width * frame.height) as usize);
         }

@@ -5,6 +5,7 @@
   "ignore_left": 160,
   "solid_alpha": 200,
   "fringe_lighter_than": 170,
+  "holes": [[237, 503], [262, 503]],
   "states": {
     "idle": ["idle"],
     "walk": ["walk"],
@@ -12,6 +13,7 @@
     "chase": ["run"],
     "jump": ["jump"],
     "falling": ["fall"],
+    "land": ["land"],
     "grabbed": ["held"],
     "sit": ["sit"],
     "groom": ["play"],
@@ -21,15 +23,16 @@
     "reacting": ["play", "jump"]
   },
   "animations": {
-    "idle": { "row": 0, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 8, "loop": true },
+    "idle": { "row": 0, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 8, "loop": true, "scale": 0.85 },
     "walk": { "row": 1, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": true },
     "run": { "row": 2, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": true },
-    "sit": { "row": 3, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": false },
+    "sit": { "row": 3, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": false, "scale": 0.9 },
     "sleep": { "row": 4, "columns": [0, 1, 2, 3, 4, 5, 6], "fps": 2, "loop": true },
-    "jump": { "row": 5, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": false },
+    "jump": { "row": 5, "columns": [0, 1, 2, 3, 4], "fps": 10, "loop": false },
+    "land": { "row": 5, "columns": [5, 6, 7], "fps": 10, "loop": false },
     "fall": { "row": 5, "columns": [4], "fps": 1, "loop": false },
     "held": { "row": 5, "columns": [3], "fps": 1, "loop": false },
-    "play": { "row": 6, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": true },
+    "play": { "row": 6, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": true, "scale": 0.9 },
     "stretch": { "row": 7, "columns": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "loop": false }
   }
 }

@@ -86,6 +86,30 @@ class SliceTests(unittest.TestCase):
         self.assertEqual(image.size, (60, 70))  # the faint dark outline is kept
         self.assertEqual(image.getpixel((30, 35)), (250, 245, 240, 255))
 
+    def test_a_named_hole_is_cleared(self):
+        def ring(draw):
+            draw.rectangle((20, 30, 59, 89), fill="black")
+            draw.rectangle((35, 50, 44, 59), fill="white")  # trapped background
+
+        frame, = self.slice([[]], draw_extra=ring, holes=[[40, 55]])
+        image = self.open(frame)
+        self.assertEqual(image.getpixel((20, 25))[3], 0)
+        self.assertEqual(image.getpixel((2, 2))[3], 255)
+
+    def test_scale_shrinks_an_oversized_pose(self):
+        sheet_frames = self.slice([[BODY]])
+        self.assertEqual(self.open(sheet_frames[0]).size, (40, 60))
+        layout = json.loads((self.folder / "layout.json").read_text(encoding="utf-8"))
+        layout["animations"]["idle"]["scale"] = 0.5
+        (self.folder / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
+        manifest = slice_sheet(self.folder / "sheet.png", self.folder / "layout.json")
+        frame, = manifest["animations"]["idle"]["frames"]
+        width, height = self.open(frame).size
+        # A pixel either way: an edge halfway across a pixel is kept.
+        self.assertAlmostEqual(width, 20, delta=1)
+        self.assertAlmostEqual(height, 30, delta=1)
+        self.assertEqual(frame["anchor"][1], height)  # still standing on its feet
+
     def test_a_missing_character_is_an_error_and_keeps_old_output(self):
         self.slice([[BODY]])
         with self.assertRaises(SliceError):

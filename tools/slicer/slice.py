@@ -13,7 +13,7 @@ import json
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageFilter, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 
 # How far a frame may be shifted sideways to line it up with the first one.
 MAX_SHIFT = 30
@@ -24,6 +24,8 @@ MIN_PART = 10
 # kept even when they are fainter than the fill.
 DARK = 130
 DARK_MIN_ALPHA = 100
+# Background trapped inside a character is at least this bright.
+HOLE_BRIGHTNESS = 150
 # How deep the light rim left outside an outline may be.
 FRINGE_WIDTH = 3
 MIN_BODY = 1500
@@ -56,6 +58,23 @@ def harden_edges(sheet, solid_alpha, fringe_lighter_than):
 
     result = sheet.copy()
     result.putalpha(mask)
+    return result
+
+
+def clear_holes(sheet, points):
+    """Erase background trapped inside a character, such as between two legs.
+
+    Each point names one light patch on the sheet; the whole patch is cleared.
+    """
+    alpha = sheet.getchannel("A")
+    light = sheet.convert("L").point(lambda value: 255 if value >= HOLE_BRIGHTNESS else 0)
+    mask = ImageChops.darker(light, alpha.point(lambda value: 255 if value == 255 else 0))
+    for x, y in points:
+        if mask.getpixel((x, y)) != 255:
+            raise SliceError(f"'holes' point {x}, {y} is not on a light patch")
+        ImageDraw.floodfill(mask, (x, y), 128)
+    result = sheet.copy()
+    result.putalpha(ImageChops.subtract(alpha, mask.point(lambda v: 255 if v == 128 else 0)))
     return result
 
 
@@ -175,6 +194,15 @@ def foot_centre(image):
     return left + (band_left + band_right) // 2
 
 
+def resize(cell, scale):
+    """Scale a cell, keeping the edges hard."""
+    size = (round(cell.width * scale), round(cell.height * scale))
+    # Premultiplied, so clear pixels do not darken the edge.
+    small = cell.convert("RGBa").resize(size, Image.LANCZOS).convert("RGBA")
+    small.putalpha(small.getchannel("A").point(lambda value: 255 if value >= 128 else 0))
+    return small
+
+
 def slice_animation(grid, name, spec):
     """Return [(cropped image, anchor)] for one animation.
 
@@ -187,6 +215,9 @@ def slice_animation(grid, name, spec):
         raise SliceError(f"animation '{name}' points outside the grid") from None
     if not cells:
         raise SliceError(f"animation '{name}' has no columns")
+    # Evens out poses that the artist drew larger or smaller than the others.
+    if spec.get("scale", 1) != 1:
+        cells = [resize(cell, spec["scale"]) for cell in cells]
 
     centre = foot_centre(cells[0])
     frames = []
@@ -219,6 +250,8 @@ def slice_sheet(sheet_path, layout_path):
         raise SliceError("the sheet has no transparency")
     if "solid_alpha" in layout:
         sheet = harden_edges(sheet, layout["solid_alpha"], layout.get("fringe_lighter_than", 256))
+    if "holes" in layout:
+        sheet = clear_holes(sheet, layout["holes"])
     grid = extract_cells(sheet, layout)
 
     # Slice everything before touching the disk, so an error leaves the old output.
