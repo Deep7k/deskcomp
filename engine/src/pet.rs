@@ -1,14 +1,68 @@
 //! One pet's window. Touches the screen only when something has changed.
 
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowPos, ShowWindow,
+    CreateWindowExW, DestroyWindow, HWND_TOPMOST, IDC_ARROW, IDC_HAND, LoadCursorW, RegisterClassW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    ShowWindow, WINDOW_EX_STYLE, WNDCLASSW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::Result;
+use windows::core::{Error, PCWSTR, Result, w};
 
-use crate::pack::Frame;
+use crate::mouse;
+use crate::pack::{Frame, Pack};
 use crate::surface::Surface;
+
+const PET_CLASS: PCWSTR = w!("DeskComp.Pet");
+
+/// Call once, before any pet window is created.
+pub fn register_class(instance: HINSTANCE) -> Result<()> {
+    register(instance, PET_CLASS, Some(mouse::pet_proc), IDC_HAND)
+}
+
+/// Register a class and make its one hidden window.
+pub fn register_and_create(instance: HINSTANCE, class: PCWSTR, procedure: WNDPROC) -> Result<HWND> {
+    register(instance, class, procedure, IDC_ARROW)?;
+    create(instance, class, WINDOW_EX_STYLE(0))
+}
+
+fn register(instance: HINSTANCE, class: PCWSTR, procedure: WNDPROC, cursor: PCWSTR) -> Result<()> {
+    // SAFETY: the class name is a static literal and the procedure is valid for
+    // the life of the process.
+    unsafe {
+        let definition = WNDCLASSW {
+            lpfnWndProc: procedure,
+            hInstance: instance,
+            hCursor: LoadCursorW(None, cursor)?,
+            lpszClassName: class,
+            ..Default::default()
+        };
+        if RegisterClassW(&definition) == 0 {
+            return Err(Error::from_thread());
+        }
+    }
+    Ok(())
+}
+
+fn create(instance: HINSTANCE, class: PCWSTR, style: WINDOW_EX_STYLE) -> Result<HWND> {
+    // SAFETY: the class has been registered.
+    unsafe {
+        CreateWindowExW(
+            style,
+            class,
+            w!("DeskComp"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance),
+            None,
+        )
+    }
+}
 
 pub struct PetWindow {
     window: HWND,
@@ -19,13 +73,23 @@ pub struct PetWindow {
 }
 
 impl PetWindow {
-    pub fn new(window: HWND, surface: Surface) -> PetWindow {
-        PetWindow {
-            window,
+    /// A hidden window big enough for any of the pack's frames.
+    pub fn create(instance: HINSTANCE, pack: &Pack) -> Result<PetWindow> {
+        let width = pack.frames.iter().map(|f| f.width).max().unwrap_or(1);
+        let height = pack.frames.iter().map(|f| f.height).max().unwrap_or(1);
+        let surface = Surface::new(width, height)?;
+        let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+        Ok(PetWindow {
+            window: create(instance, PET_CLASS, style)?,
             surface,
             picture: None,
             position: POINT::default(),
-        }
+        })
+    }
+
+    /// Identifies this window in mouse messages.
+    pub fn handle(&self) -> isize {
+        self.window.0 as isize
     }
 
     /// Show `frame` with its anchor at `feet`.
@@ -65,5 +129,12 @@ impl PetWindow {
         let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
         // SAFETY: `window` is a window of this thread.
         let _ = unsafe { SetWindowPos(self.window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
+    }
+}
+
+impl Drop for PetWindow {
+    fn drop(&mut self) {
+        // SAFETY: this thread created the window, and nothing uses it later.
+        let _ = unsafe { DestroyWindow(self.window) };
     }
 }

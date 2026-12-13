@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::path::Path;
 
+use image::RgbaImage;
+use image::imageops::{FilterType, resize};
 use serde::Deserialize;
 
 pub struct Frame {
@@ -63,7 +65,8 @@ struct ManifestFrame {
 }
 
 impl Pack {
-    pub fn load(dir: &Path) -> Result<Pack, Box<dyn Error>> {
+    /// Decode every frame once, resized to `scale`.
+    pub fn load(dir: &Path, scale: f32) -> Result<Pack, Box<dyn Error>> {
         let text = std::fs::read_to_string(dir.join("manifest.json"))?;
         let manifest: Manifest = serde_json::from_str(&text)?;
 
@@ -81,7 +84,7 @@ impl Pack {
                 let index = match loaded.get(&entry.file) {
                     Some(&index) => index,
                     None => {
-                        frames.push(load_frame(&dir.join(&entry.file), entry.anchor)?);
+                        frames.push(load_frame(&dir.join(&entry.file), entry.anchor, scale)?);
                         loaded.insert(entry.file, frames.len() - 1);
                         frames.len() - 1
                     }
@@ -126,15 +129,32 @@ impl Pack {
     }
 }
 
-fn load_frame(path: &Path, anchor: (i32, i32)) -> Result<Frame, Box<dyn Error>> {
+fn load_frame(path: &Path, anchor: (i32, i32), scale: f32) -> Result<Frame, Box<dyn Error>> {
     let image = image::open(path)
         .map_err(|error| format!("{}: {error}", path.display()))?
         .into_rgba8();
+    // Premultiply first, so resizing does not bleed clear pixels into the edge.
+    let mut pixels: Vec<u32> = image.pixels().map(|pixel| premultiply(pixel.0)).collect();
+    let (mut width, mut height) = image.dimensions();
+    let mut anchor = anchor;
+    if scale != 1.0 {
+        let resized = |length: u32| ((length as f32 * scale).round() as u32).max(1);
+        let bytes: Vec<u8> = pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
+        let source = RgbaImage::from_raw(width, height, bytes).ok_or("bad image size")?;
+        (width, height) = (resized(width), resized(height));
+        // Channel order does not matter to the filter.
+        pixels = resize(&source, width, height, FilterType::Triangle)
+            .pixels()
+            .map(|pixel| u32::from_le_bytes(pixel.0))
+            .collect();
+        let moved = |value: i32| (value as f32 * scale).round() as i32;
+        anchor = (moved(anchor.0), moved(anchor.1));
+    }
     Ok(Frame {
-        width: i32::try_from(image.width())?,
-        height: i32::try_from(image.height())?,
+        width: i32::try_from(width)?,
+        height: i32::try_from(height)?,
         anchor,
-        pixels: image.pixels().map(|pixel| premultiply(pixel.0)).collect(),
+        pixels,
     })
 }
 
@@ -157,7 +177,7 @@ mod tests {
     #[test]
     fn loads_the_bundled_cat_pack() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/packs/orange-cream-cat");
-        let pack = Pack::load(&dir).unwrap();
+        let pack = Pack::load(&dir, 1.0).unwrap();
         let idle = &pack.animations[pack.animations_for("idle")[0]];
         assert_eq!((idle.frames.len(), idle.loops), (8, true));
         // A state the pack does not mention falls back to idle.
@@ -165,6 +185,24 @@ mod tests {
         assert_ne!(pack.animations_for("sleep"), pack.animations_for("idle"));
         for frame in &pack.frames {
             assert_eq!(frame.pixels.len(), (frame.width * frame.height) as usize);
+        }
+    }
+
+    #[test]
+    fn a_scaled_pack_has_smaller_frames_and_anchors() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/packs/orange-cream-cat");
+        let full = Pack::load(&dir, 1.0).unwrap();
+        let half = Pack::load(&dir, 0.5).unwrap();
+        let area = |pack: &Pack| pack.frames.iter().map(|f| f.pixels.len()).sum::<usize>();
+        assert!(area(&half) < area(&full) / 3);
+        for frame in &half.frames {
+            assert_eq!(frame.pixels.len(), (frame.width * frame.height) as usize);
+            assert!(frame.anchor.1 <= frame.height);
+            // Still premultiplied: no channel exceeds the alpha.
+            assert!(frame.pixels.iter().all(|p| {
+                let [b, g, r, a] = p.to_le_bytes();
+                b <= a && g <= a && r <= a
+            }));
         }
     }
 }

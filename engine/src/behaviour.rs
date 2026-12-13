@@ -37,9 +37,11 @@ const STOP_GAP: f32 = 10.0;
 const POUNCE_ABOVE: f32 = 150.0;
 const POUNCE_LIMIT: f32 = 180.0;
 
-/// Personality, each from 0 to 1. Becomes per-pet config in phase 7.
+/// Personality, from the pet's config.
 #[derive(Clone, Copy)]
 pub struct Traits {
+    /// Multiplies walking and running speed.
+    pub speed: f32,
     pub sleepiness: f32,
     pub playfulness: f32,
     /// Whether the pet goes after the cursor.
@@ -49,6 +51,7 @@ pub struct Traits {
 impl Default for Traits {
     fn default() -> Traits {
         Traits {
+            speed: 1.0,
             sleepiness: 0.5,
             playfulness: 0.5,
             chase: true,
@@ -181,6 +184,44 @@ impl Pet {
             near_for: 0.0,
             chase_cooldown: 0.0,
             woken: false,
+        }
+    }
+
+    pub fn set_traits(&mut self, traits: Traits) {
+        self.traits = traits;
+    }
+
+    /// Call when the pet's frames change size.
+    pub fn set_reach(&mut self, reach: f32) {
+        self.reach = reach;
+    }
+
+    /// Stand the pet on a monitor's floor, `slot` places in from the right.
+    pub fn place(&mut self, world: &World, monitor: usize, slot: usize) {
+        self.area = monitor.min(world.areas.len() - 1);
+        let area = world.areas[self.area];
+        self.x = (area.right - (2 + 2 * slot) as f32 * self.reach)
+            .min(area.right - self.reach)
+            .max(area.left + self.reach);
+        self.y = area.floor;
+        self.state = State::Idle(2.0 + slot as f32);
+    }
+
+    /// Lie down now, unless it is in the air or in the user's hand.
+    pub fn doze(&mut self, rng: &mut Rng) {
+        if !matches!(
+            self.state,
+            State::Jump { .. } | State::Airborne { .. } | State::Grabbed
+        ) {
+            self.state = State::Sleep(rng.range(60.0, 120.0));
+        }
+    }
+
+    /// How fast the legs should move compared with normal.
+    pub fn pace(&self) -> f32 {
+        match self.state {
+            State::Walk(_) | State::Run(_) | State::Chase(_) => self.traits.speed,
+            _ => 1.0,
         }
     }
 
@@ -347,6 +388,7 @@ impl Pet {
             sleepiness,
             playfulness,
             chase,
+            ..
         } = self.traits;
         let chase_now = chase && self.cursor.is_some() && self.chase_cooldown == 0.0;
         // A sitting pet is much more likely to doze off.
@@ -410,7 +452,7 @@ impl Pet {
 
     /// Walk or run along the floor, turning at walls.
     fn travel(&mut self, dt: f32, speed: f32, world: &World, rng: &mut Rng) {
-        match self.step(self.heading, speed * dt, world) {
+        match self.step(self.heading, speed * self.traits.speed * dt, world) {
             Step::Free => {}
             Step::Wall => self.heading = self.heading.reversed(),
             Step::Ledge(rise) if rise <= HOP_LIMIT && rng.unit() < 0.5 => {
@@ -419,7 +461,7 @@ impl Pet {
             }
             Step::Ledge(_) => self.heading = self.heading.reversed(),
         }
-        if !self.drop_off(speed, world) {
+        if !self.drop_off(speed * self.traits.speed, world) {
             self.count_down(dt, rng);
         }
     }
@@ -448,7 +490,7 @@ impl Pet {
             };
             return;
         }
-        match self.step(self.heading, RUN_SPEED * dt, world) {
+        match self.step(self.heading, RUN_SPEED * self.traits.speed * dt, world) {
             Step::Free => {}
             Step::Ledge(rise) if rise <= HOP_LIMIT => {
                 self.hop_up(rise);
@@ -460,7 +502,7 @@ impl Pet {
                 return;
             }
         }
-        if !self.drop_off(RUN_SPEED, world) {
+        if !self.drop_off(RUN_SPEED * self.traits.speed, world) {
             self.count_down(dt, rng);
         }
     }
@@ -807,5 +849,29 @@ mod tests {
             pet.update(DT, &world, &mut rng);
             assert_ne!(pet.state.name(), "chase");
         }
+    }
+
+    #[test]
+    fn placed_on_the_asked_monitor_without_stacking() {
+        let world = world(&[area(0.0, 800.0), area(1000.0, 600.0)]);
+        let mut first = Pet::new(&world, REACH, Traits::default());
+        first.place(&world, 1, 0);
+        assert_eq!((first.area, first.y), (1, 600.0));
+        let mut second = Pet::new(&world, REACH, Traits::default());
+        second.place(&world, 1, 1);
+        assert!(first.x - second.x >= 2.0 * REACH);
+        second.place(&world, 9, 0); // no such monitor
+        assert_eq!(second.area, 1);
+    }
+
+    #[test]
+    fn sleeps_on_command_unless_held() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut pet = pet_in(&world, State::Walk(5.0), 500.0, Heading::Left);
+        pet.doze(&mut Rng::new(1));
+        assert_eq!(pet.state.name(), "sleep");
+        pet.grab();
+        pet.doze(&mut Rng::new(1));
+        assert_eq!(pet.state, State::Grabbed);
     }
 }

@@ -3,7 +3,7 @@
 //! No global hooks and no keyboard handling: the window reports the press, and
 //! the engine polls only while it matters.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -14,8 +14,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
 };
 
-/// The button went down on a pet.
-static PRESSED: AtomicBool = AtomicBool::new(false);
+/// The window of the pet the button went down on, or zero.
+static PRESSED: AtomicIsize = AtomicIsize::new(0);
 /// Its release has been reported.
 static RELEASED: AtomicBool = AtomicBool::new(false);
 
@@ -31,7 +31,7 @@ pub extern "system" fn pet_proc(
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN => {
             RELEASED.store(false, Ordering::Relaxed);
-            PRESSED.store(true, Ordering::Relaxed);
+            PRESSED.store(window.0 as isize, Ordering::Relaxed);
             // Keeps the release coming here if the cursor outruns the pet.
             // SAFETY: `window` belongs to this thread.
             unsafe { SetCapture(window) };
@@ -46,9 +46,9 @@ pub extern "system" fn pet_proc(
     }
 }
 
-/// Whether a press has arrived since the last call.
-pub fn take_press() -> bool {
-    PRESSED.swap(false, Ordering::Relaxed)
+/// The window pressed since the last call, if any.
+pub fn take_press() -> Option<isize> {
+    Some(PRESSED.swap(0, Ordering::Relaxed)).filter(|&window| window != 0)
 }
 
 /// `None` if the cursor cannot be read, as on the lock screen.

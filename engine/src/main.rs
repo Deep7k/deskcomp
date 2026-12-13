@@ -1,11 +1,13 @@
 #![windows_subsystem = "windows"]
 
 mod behaviour;
+mod config;
 mod monitors;
 mod mouse;
 mod pack;
 mod pet;
 mod rng;
+mod scene;
 mod sprite;
 mod suppress;
 mod surface;
@@ -18,269 +20,134 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{
-    CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
+    WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CancelWaitableTimer, CreateWaitableTimerExW, INFINITE,
-    SetWaitableTimer, TIMER_ALL_ACCESS,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CancelWaitableTimer, CreateMutexW,
+    CreateWaitableTimerExW, INFINITE, SetWaitableTimer, TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, IDC_ARROW, IDC_HAND,
-    LoadCursorW, MB_ICONERROR, MB_OK, MSG, MessageBoxW, MsgWaitForMultipleObjects, PM_REMOVE,
-    PeekMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassW, RegisterWindowMessageW,
-    TranslateMessage, WINDOW_EX_STYLE, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW,
-    WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, MB_ICONERROR, MB_OK, MSG, MessageBoxW,
+    MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostQuitMessage, QS_ALLINPUT,
+    RegisterWindowMessageW, TranslateMessage, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-use behaviour::{Pet, Traits};
-use pack::Pack;
-use pet::PetWindow;
-use rng::Rng;
-use sprite::Sprite;
-use surface::Surface;
-use world::{Heading, World};
+use config::Config;
+use scene::Scene;
 
-const DEFAULT_PACK: &str = "orange-cream-cat";
-/// How often to push the pet back above other topmost windows.
+/// How often to push the pets back above other topmost windows.
 const TOPMOST_INTERVAL: Duration = Duration::from_secs(5);
-/// Longest time step, so a stall (such as an open menu) does not teleport the
-/// pet. Physics needs a much finer limit than the timers of a resting pet.
-const MAX_MOVING_STEP: f32 = 0.1;
-const MAX_RESTING_STEP: f32 = 1.0;
-/// Tick rate while the mouse button is down on the pet.
-const HELD_TICK: Duration = Duration::from_millis(16);
-/// How often to look at a cursor that is not near the pet.
-const LOOK_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Set when the taskbar or the displays change.
 static AREA_CHANGED: AtomicBool = AtomicBool::new(false);
+/// Requests from the tray menu and the manager, handled by the main loop.
+static RELOAD: AtomicBool = AtomicBool::new(false);
+/// Like `RELOAD`, but the user asked, so problems are worth a message box.
+static RELOAD_ASKED: AtomicBool = AtomicBool::new(false);
+static SLEEP_ALL: AtomicBool = AtomicBool::new(false);
+static PAUSED: AtomicBool = AtomicBool::new(false);
 
 /// Explorer broadcasts this message after a restart, when icons must be re-added.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+/// The manager posts this after saving the config.
+static RELOAD_MESSAGE: AtomicU32 = AtomicU32::new(0);
 
 fn main() {
     if let Err(error) = run() {
-        let text = HSTRING::from(format!("DeskComp could not start.\n\n{error}"));
-        // SAFETY: both strings outlive the call.
-        unsafe { MessageBoxW(None, &text, w!("DeskComp"), MB_OK | MB_ICONERROR) };
+        report(&format!("DeskComp could not start.\n\n{error}"));
     }
+}
+
+fn report(text: &str) {
+    let text = HSTRING::from(text);
+    // SAFETY: both strings outlive the call.
+    unsafe { MessageBoxW(None, &text, w!("DeskComp"), MB_OK | MB_ICONERROR) };
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
+    // Held until the process ends, so a second copy can see it.
+    // SAFETY: the name is a static literal.
+    unsafe {
+        CreateMutexW(None, false, w!("Local\\DeskComp.Engine"))?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return Ok(());
+        }
+    }
     // SAFETY: called before any window exists.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)? };
 
-    let pack = Pack::load(&find_pack(DEFAULT_PACK)?)?;
-    let width = pack.frames.iter().map(|f| f.width).max().unwrap_or(1);
-    let height = pack.frames.iter().map(|f| f.height).max().unwrap_or(1);
-    let surface = Surface::new(width, height)?;
-
     // SAFETY: a plain name lookup for this executable.
     let instance: HINSTANCE = unsafe { GetModuleHandleW(None)? }.into();
-    // SAFETY: the string is a static literal.
-    TASKBAR_CREATED.store(
-        unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
-        Ordering::Relaxed,
-    );
+    pet::register_class(instance)?;
+    // SAFETY: the strings are static literals.
+    unsafe {
+        TASKBAR_CREATED.store(
+            RegisterWindowMessageW(w!("TaskbarCreated")),
+            Ordering::Relaxed,
+        );
+        RELOAD_MESSAGE.store(
+            RegisterWindowMessageW(w!("DeskComp.Reload")),
+            Ordering::Relaxed,
+        );
+    }
+    // Never shown. It is top-level, not message-only, so it receives broadcasts
+    // and the manager can find it.
+    let host = pet::register_and_create(instance, w!("DeskComp.Engine"), Some(host_proc))?;
 
-    // Never shown. It is top-level, not message-only, so it receives broadcasts.
-    let host = create_window(
-        instance,
-        w!("DeskComp.Engine"),
-        Some(host_proc),
-        WINDOW_EX_STYLE(0),
-        IDC_ARROW,
-    )?;
-    let pet = create_window(
-        instance,
-        w!("DeskComp.Pet"),
-        Some(mouse::pet_proc),
-        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-        IDC_HAND,
-    )?;
-
-    let world = monitors::world().ok_or("Windows reported no monitors")?;
+    let mut problems = Vec::new();
+    // A broken file must not stop the engine: start with the defaults.
+    let config = match Config::load(&Config::path()) {
+        Ok(config) => config,
+        Err(error) => {
+            problems.push(error.to_string());
+            Config::parse("{}")?
+        }
+    };
     let seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos() as u64);
-    let mut rng = Rng::new(seed);
-    // The furthest any frame reaches from its anchor, in either direction.
-    let reach = pack
-        .frames
-        .iter()
-        .map(|f| f.anchor.0.max(f.width - f.anchor.0))
-        .max()
-        .unwrap_or(0);
-    let pet_state = Pet::new(&world, reach as f32, Traits::default());
-    let sprite = Sprite::new(pet_state.state.name(), &pack, &mut rng);
-    let mut scene = Scene {
-        view: PetWindow::new(pet, surface),
-        pet: pet_state,
-        sprite,
-        world,
-        rng,
-        press: None,
-        looked: Instant::now(),
-    };
-    scene.draw(&pack)?;
-    scene.view.show(true);
+    let mut scene = Scene::new(instance, seed).ok_or("Windows reported no monitors")?;
+    problems.extend(scene.apply(&config));
+    if scene.is_empty() && !config.pets().is_empty() {
+        return Err(problems.join("\n").into());
+    }
+    PAUSED.store(config.general.paused, Ordering::Relaxed);
+
     tray::add(host);
     let watch = suppress::Watch::new(host);
+    if !problems.is_empty() {
+        report(&problems.join("\n"));
+    }
 
-    let result = animate(&mut scene, &pack);
+    let result = animate(&mut scene, config);
 
     drop(watch);
-
     tray::remove(host);
-    // SAFETY: both windows belong to this thread.
-    unsafe {
-        let _ = DestroyWindow(pet);
-        let _ = DestroyWindow(host);
-    }
+    drop(scene);
+    // SAFETY: the window belongs to this thread.
+    let _ = unsafe { DestroyWindow(host) };
     result
-}
-
-/// Everything that changes while the engine runs.
-struct Scene {
-    view: PetWindow,
-    pet: Pet,
-    sprite: Sprite,
-    world: World,
-    rng: Rng,
-    press: Option<Press>,
-    /// When the cursor was last read.
-    looked: Instant,
-}
-
-/// The mouse button held down on the pet.
-struct Press {
-    start: POINT,
-    /// From the cursor to the pet's feet.
-    offset: (f32, f32),
-    dragging: bool,
-}
-
-impl Scene {
-    fn update(&mut self, dt: f32, pack: &Pack) {
-        if self.press.is_some() {
-            self.follow_mouse();
-        } else {
-            if self.pet.watching() || self.looked.elapsed() >= LOOK_INTERVAL {
-                self.looked = Instant::now();
-                let cursor = mouse::cursor().map(|c| (c.x as f32, c.y as f32));
-                self.pet.see(cursor);
-            }
-            self.pet.update(dt, &self.world, &mut self.rng);
-        }
-        self.sprite
-            .advance(dt, self.pet.state.name(), pack, &mut self.rng);
-    }
-
-    /// The button just went down on the pet. It waits to see what happens.
-    fn press(&mut self) {
-        if let Some(start) = mouse::cursor() {
-            self.press = Some(Press {
-                start,
-                offset: (self.pet.x - start.x as f32, self.pet.y - start.y as f32),
-                dragging: false,
-            });
-        }
-    }
-
-    /// Turn the held button into a drag, or on release into a click.
-    fn follow_mouse(&mut self) {
-        let Some(press) = &mut self.press else {
-            return;
-        };
-        let held = mouse::button_held();
-        if let Some(cursor) = mouse::cursor() {
-            if !press.dragging && mouse::is_drag(press.start, cursor) {
-                press.dragging = true;
-                self.pet.grab();
-            }
-            if press.dragging {
-                self.pet.drag_to(
-                    cursor.x as f32 + press.offset.0,
-                    cursor.y as f32 + press.offset.1,
-                );
-            }
-        }
-        if !held {
-            if press.dragging {
-                self.pet.release(&self.world);
-            } else {
-                self.pet.click(&mut self.rng);
-            }
-            self.press = None;
-            mouse::let_go();
-        }
-    }
-
-    /// Re-read the monitors and put the pet back inside them.
-    fn refresh_world(&mut self, pack: &Pack) {
-        if let Some(world) = monitors::world() {
-            self.world = world;
-            self.pet.rescue(&self.world);
-            self.sprite
-                .advance(0.0, self.pet.state.name(), pack, &mut self.rng);
-        }
-    }
-
-    /// Take the pet off the screen, letting go of it first if it is held.
-    fn hide(&mut self) {
-        if let Some(press) = self.press.take() {
-            if press.dragging {
-                self.pet.release(&self.world);
-            }
-            mouse::let_go();
-        }
-        self.view.show(false);
-    }
-
-    /// Bring the pet back. Monitors may have changed while it was away.
-    fn show(&mut self, pack: &Pack) {
-        self.refresh_world(pack);
-        let _ = self.draw(pack);
-        self.view.show(true);
-        self.view.raise();
-    }
-
-    fn draw(&mut self, pack: &Pack) -> windows::core::Result<()> {
-        let index = self.sprite.frame(pack);
-        let mirrored = (self.pet.heading == Heading::Right) == pack.faces_left;
-        let feet = POINT {
-            x: self.pet.x.round() as i32,
-            y: self.pet.y.round() as i32,
-        };
-        self.view.draw(index, &pack.frames[index], mirrored, feet)
-    }
-
-    fn tick_length(&self, pack: &Pack) -> Duration {
-        if self.press.is_some() {
-            HELD_TICK
-        } else {
-            self.sprite.tick(pack, self.pet.state.moving())
-        }
-    }
 }
 
 /// Sleep until the next tick is due or a message arrives, until Quit.
 ///
-/// While the pet is hidden it does not tick at all.
-fn animate(scene: &mut Scene, pack: &Pack) -> Result<(), Box<dyn Error>> {
+/// While the pets are hidden they do not tick at all.
+fn animate(scene: &mut Scene, mut config: Config) -> Result<(), Box<dyn Error>> {
     let mut timer = Timer::new()?;
     let mut last_tick = Instant::now();
     let mut last_topmost = last_tick;
     let mut last_poll = last_tick;
     let mut fullscreen = false;
-    let mut hidden = false;
-    timer.start(scene.tick_length(pack))?;
+    // Start hidden, so the first pass decides whether to show.
+    let mut hidden = true;
+    timer.start(Duration::ZERO)?;
 
     loop {
         // SAFETY: the timer handle is valid for the whole loop.
@@ -295,37 +162,50 @@ fn animate(scene: &mut Scene, pack: &Pack) -> Result<(), Box<dyn Error>> {
             if !pump_messages() {
                 return Ok(());
             }
+            let asked = RELOAD_ASKED.swap(false, Ordering::Relaxed);
+            if RELOAD.swap(false, Ordering::Relaxed) || asked {
+                let problems = reload(scene, &mut config);
+                if asked && !problems.is_empty() {
+                    report(&problems.join("\n"));
+                }
+            }
+            if SLEEP_ALL.swap(false, Ordering::Relaxed) {
+                scene.put_to_sleep();
+            }
         }
 
         let now = Instant::now();
-        // While hidden by a fullscreen app, every tick is a poll.
-        if ticked && (hidden || now - last_poll >= suppress::FULLSCREEN_POLL) {
-            last_poll = now;
-            fullscreen = suppress::fullscreen();
+        // Paused, locked, dark or no pets: a message will say when that ends.
+        let dormant =
+            PAUSED.load(Ordering::Relaxed) || suppress::nobody_watching() || scene.is_empty();
+        if config.general.hide_on_fullscreen && !dormant {
+            // Coming out of dormancy, ask before showing anything over an app.
+            let waking = hidden && !timer.pending;
+            // While hidden by a fullscreen app, every tick is a poll.
+            if waking || (ticked && (hidden || now - last_poll >= suppress::FULLSCREEN_POLL)) {
+                last_poll = now;
+                fullscreen = suppress::fullscreen();
+            }
+        } else {
+            fullscreen = false;
         }
-        // Just unlocked: find out before showing anything over a fullscreen app.
-        if hidden && !timer.pending && !suppress::nobody_watching() {
-            fullscreen = suppress::fullscreen();
-        }
-        let hide = fullscreen || suppress::nobody_watching();
+
+        let hide = dormant || fullscreen;
         if hide != hidden {
             hidden = hide;
             if hidden {
                 scene.hide();
             } else {
-                scene.show(pack);
-                // The pet was frozen, so the time away does not count.
+                scene.show();
+                // The pets were frozen, so the time away does not count.
                 last_tick = now;
-                timer.start(scene.tick_length(pack))?;
+                timer.start(scene.tick_length())?;
             }
         }
 
         if hidden {
-            if suppress::nobody_watching() {
-                // A message will wake us; nothing else needs to.
+            if dormant {
                 timer.cancel()?;
-                // Ask again once someone is back.
-                fullscreen = false;
             } else if ticked || !timer.pending {
                 timer.start(suppress::FULLSCREEN_POLL)?;
             }
@@ -333,34 +213,42 @@ fn animate(scene: &mut Scene, pack: &Pack) -> Result<(), Box<dyn Error>> {
         }
 
         if ticked {
-            let limit = if scene.pet.state.moving() {
-                MAX_MOVING_STEP
-            } else {
-                MAX_RESTING_STEP
-            };
-            let dt = (now - last_tick).as_secs_f32().min(limit);
+            let elapsed = (now - last_tick).as_secs_f32();
             last_tick = now;
-
-            scene.update(dt, pack);
-            // A failure here is usually passing (display change), so go on.
-            let _ = scene.draw(pack);
-
+            scene.update(elapsed);
+            scene.draw();
             if now - last_topmost >= TOPMOST_INTERVAL {
                 last_topmost = now;
-                scene.view.raise();
+                scene.raise();
             }
-            timer.start(scene.tick_length(pack))?;
+            timer.start(scene.tick_length())?;
         } else {
-            if mouse::take_press() {
-                scene.press();
+            if let Some(window) = mouse::take_press() {
+                scene.press(window);
                 // Do not sleep on through a slow tick while being dragged.
-                timer.start(scene.tick_length(pack))?;
+                timer.start(scene.tick_length())?;
             }
             if AREA_CHANGED.swap(false, Ordering::Relaxed) {
-                scene.refresh_world(pack);
-                let _ = scene.draw(pack);
+                scene.refresh_world();
             }
+            scene.draw();
         }
+    }
+}
+
+/// Read the config again. A broken file leaves everything as it was.
+fn reload(scene: &mut Scene, config: &mut Config) -> Vec<String> {
+    match Config::load(&Config::path()) {
+        Ok(new) => {
+            // Only a changed setting overrides a pause chosen from the tray.
+            if new.general.paused != config.general.paused {
+                PAUSED.store(new.general.paused, Ordering::Relaxed);
+            }
+            let problems = scene.apply(&new);
+            *config = new;
+            problems
+        }
+        Err(error) => vec![error.to_string()],
     }
 }
 
@@ -380,51 +268,29 @@ fn pump_messages() -> bool {
     true
 }
 
-fn create_window(
-    instance: HINSTANCE,
-    class: PCWSTR,
-    procedure: WNDPROC,
-    style: WINDOW_EX_STYLE,
-    cursor: PCWSTR,
-) -> windows::core::Result<HWND> {
-    // SAFETY: the class name is a static literal and the procedure is valid for
-    // the life of the process.
-    unsafe {
-        let definition = WNDCLASSW {
-            lpfnWndProc: procedure,
-            hInstance: instance,
-            hCursor: LoadCursorW(None, cursor)?,
-            lpszClassName: class,
-            ..Default::default()
-        };
-        if RegisterClassW(&definition) == 0 {
-            return Err(windows::core::Error::from_thread());
-        }
-        CreateWindowExW(
-            style,
-            class,
-            w!("DeskComp"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance),
-            None,
-        )
-    }
+/// The manager, if it has been installed beside the engine.
+fn manager_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let manager = exe.with_file_name("DeskComp.Manager.exe");
+    manager.is_file().then_some(manager)
 }
 
-/// Look for `assets/packs/<name>` beside the executable or any folder above it.
-fn find_pack(name: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let exe = std::env::current_exe()?;
-    exe.ancestors()
-        .skip(1)
-        .map(|dir| dir.join("assets").join("packs").join(name))
-        .find(|dir| dir.join("manifest.json").is_file())
-        .ok_or_else(|| format!("sprite pack '{name}' was not found near {}", exe.display()).into())
+fn tray_menu(window: HWND) {
+    let manager = manager_path();
+    let paused = PAUSED.load(Ordering::Relaxed);
+    match tray::show_menu(window, paused, manager.is_some()) {
+        Ok(Some(tray::Choice::Pause)) => PAUSED.store(!paused, Ordering::Relaxed),
+        Ok(Some(tray::Choice::SleepAll)) => SLEEP_ALL.store(true, Ordering::Relaxed),
+        Ok(Some(tray::Choice::Reload)) => RELOAD_ASKED.store(true, Ordering::Relaxed),
+        Ok(Some(tray::Choice::Manage)) => {
+            if let Some(manager) = manager {
+                let _ = std::process::Command::new(manager).spawn();
+            }
+        }
+        // SAFETY: ends this thread's message loop.
+        Ok(Some(tray::Choice::Quit)) => unsafe { PostQuitMessage(0) },
+        Ok(None) | Err(_) => {}
+    }
 }
 
 extern "system" fn host_proc(
@@ -435,11 +301,11 @@ extern "system" fn host_proc(
 ) -> LRESULT {
     match message {
         tray::CALLBACK => {
-            if matches!(lparam.0 as u32, WM_RBUTTONUP | WM_CONTEXTMENU)
-                && let Ok(Some(tray::Choice::Quit)) = tray::show_menu(window)
-            {
-                // SAFETY: ends this thread's message loop.
-                unsafe { PostQuitMessage(0) };
+            if matches!(lparam.0 as u32, WM_RBUTTONUP | WM_CONTEXTMENU) {
+                // Showing the menu also posts a message, which wakes the loop
+                // to act on the choice.
+                tray_menu(window);
+                tray::wake(window);
             }
             LRESULT(0)
         }
@@ -451,6 +317,10 @@ extern "system" fn host_proc(
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
             AREA_CHANGED.store(true, Ordering::Relaxed);
+            LRESULT(0)
+        }
+        _ if message == RELOAD_MESSAGE.load(Ordering::Relaxed) => {
+            RELOAD.store(true, Ordering::Relaxed);
             LRESULT(0)
         }
         _ if message == TASKBAR_CREATED.load(Ordering::Relaxed) => {
