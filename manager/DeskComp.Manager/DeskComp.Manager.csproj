@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -8,6 +8,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ApplicationIcon>..\..\assets\icon\deskcomp.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- For the window and the taskbar; ApplicationIcon only covers the file. -->
+    <EmbeddedResource Include="..\..\assets\icon\deskcomp.ico" LogicalName="deskcomp.ico" />
+  </ItemGroup>
 
 </Project>

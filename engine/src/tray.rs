@@ -1,14 +1,16 @@
 //! The notification area icon and its menu.
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFY_ICON_MESSAGE, NOTIFYICONDATAW,
     Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDI_APPLICATION, LoadIconW, MF_GRAYED,
-    MF_SEPARATOR, MF_STRING, PostMessageW, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_APP, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetSystemMetrics, HICON,
+    IDI_APPLICATION, IMAGE_ICON, LR_SHARED, LoadIconW, LoadImageW, MF_GRAYED, MF_SEPARATOR,
+    MF_STRING, PostMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -16,6 +18,8 @@ use windows::core::{PCWSTR, Result, w};
 pub const CALLBACK: u32 = WM_APP + 1;
 
 const ICON_ID: u32 = 1;
+/// The icon built into the exe by `build.rs`.
+const ICON_RESOURCE: usize = 1;
 
 #[derive(Clone, Copy)]
 pub enum Choice {
@@ -30,12 +34,33 @@ pub fn add(owner: HWND) {
     let mut data = data(owner);
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = CALLBACK;
-    // SAFETY: loading a built-in icon, which is shared and never destroyed.
-    data.hIcon = unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default();
+    data.hIcon = icon();
     let tip: Vec<u16> = "DeskComp".encode_utf16().collect();
     data.szTip[..tip.len()].copy_from_slice(&tip);
     // Fails when Explorer is not running yet; "TaskbarCreated" retries it.
     notify(NIM_ADD, &data);
+}
+
+/// Our icon at the size the notification area uses. Shared, so never destroyed.
+fn icon() -> HICON {
+    // SAFETY: a number in place of a name picks a resource by id, and the sizes
+    // come from Windows.
+    unsafe {
+        GetModuleHandleW(None)
+            .and_then(|module| {
+                LoadImageW(
+                    Some(module.into()),
+                    PCWSTR(ICON_RESOURCE as *const u16),
+                    IMAGE_ICON,
+                    GetSystemMetrics(SM_CXSMICON),
+                    GetSystemMetrics(SM_CYSMICON),
+                    LR_SHARED,
+                )
+            })
+            .map(|handle| HICON(handle.0))
+            .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+            .unwrap_or_default()
+    }
 }
 
 pub fn remove(owner: HWND) {

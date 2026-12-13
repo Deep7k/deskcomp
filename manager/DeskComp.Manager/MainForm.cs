@@ -48,6 +48,10 @@ sealed class MainForm : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = "DeskComp";
+        using (var icon = typeof(MainForm).Assembly.GetManifestResourceStream("deskcomp.ico")!)
+        {
+            Icon = new Icon(icon);
+        }
         Font = SystemFonts.MessageBoxFont!;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
