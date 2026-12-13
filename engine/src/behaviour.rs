@@ -1,6 +1,7 @@
 //! What the pet is doing and where it is: the state machine and physics.
 //! No Win32 here. Distances are pixels, times are seconds.
 
+use crate::personality::Personality;
 use crate::rng::Rng;
 use crate::world::{Heading, World};
 
@@ -20,19 +21,13 @@ const HOP_CLEARANCE: f32 = 60.0;
 const LANDING_TIME: f32 = 0.3;
 const STRETCH_TIME: f32 = 0.8;
 const REACTION_TIME: f32 = 1.2;
-/// Falling further than this from the user's hand is taken badly.
-const HIGH_DROP: f32 = 250.0;
 const ANNOYED_TIME: f32 = 2.0;
 /// The little jump a click can cause.
 const HOP_HEIGHT: f32 = 45.0;
 /// The cursor is "near" within this far to either side, and this far above.
 const NEAR_X: f32 = 150.0;
 const NEAR_ABOVE: f32 = 200.0;
-/// How long the cursor must stay near before the pet goes for it.
-const NEAR_TIME: f32 = 2.0;
 const CHASE_TIME: f32 = 6.0;
-/// Quiet time between chases, so the pet does not pester.
-const CHASE_COOLDOWN: f32 = 20.0;
 /// A chase ends this far beyond the pet's width, so it never sits under the
 /// cursor and swallows the next click.
 const STOP_GAP: f32 = 10.0;
@@ -40,14 +35,13 @@ const STOP_GAP: f32 = 10.0;
 const POUNCE_ABOVE: f32 = 150.0;
 const POUNCE_LIMIT: f32 = 180.0;
 
-/// Personality, from the pet's config.
+/// What the pet's config says about how it behaves.
 #[derive(Clone, Copy)]
 pub struct Traits {
     /// Multiplies walking and running speed.
     pub speed: f32,
-    pub sleepiness: f32,
-    pub playfulness: f32,
-    /// Whether the pet goes after the cursor.
+    pub personality: Personality,
+    /// Whether the pet may go after the cursor.
     pub chase: bool,
 }
 
@@ -55,8 +49,7 @@ impl Default for Traits {
     fn default() -> Traits {
         Traits {
             speed: 1.0,
-            sleepiness: 0.5,
-            playfulness: 0.5,
+            personality: Personality::Balanced,
             chase: true,
         }
     }
@@ -227,10 +220,15 @@ impl Pet {
         }
     }
 
+    /// The speed setting, adjusted for the personality's own pace.
+    fn speed(&self) -> f32 {
+        self.traits.speed * self.traits.personality.temperament().pace
+    }
+
     /// How fast the legs should move compared with normal.
     pub fn pace(&self) -> f32 {
         match self.state {
-            State::Walk(_) | State::Run(_) | State::Chase(_) => self.traits.speed,
+            State::Walk(_) | State::Run(_) | State::Chase(_) => self.speed(),
             _ => 1.0,
         }
     }
@@ -299,6 +297,7 @@ impl Pet {
     }
 
     pub fn click(&mut self, rng: &mut Rng) {
+        let temperament = self.traits.personality.temperament();
         match self.state {
             // Sleep always exits through a stretch.
             State::Sleep(_) => self.state = State::Stretch(STRETCH_TIME),
@@ -307,7 +306,9 @@ impl Pet {
             | State::Landing(_)
             | State::Grabbed
             | State::Annoyed(_) => {}
-            _ if rng.unit() < 0.35 => {
+            _ if temperament.touchy => self.state = State::Annoyed(ANNOYED_TIME),
+            _ if rng.unit() < temperament.ignore_click => {}
+            _ if rng.unit() < temperament.hop => {
                 self.state = State::Jump {
                     windup: JUMP_WINDUP,
                     height: HOP_HEIGHT,
@@ -331,14 +332,19 @@ impl Pet {
             self.state,
             State::Idle(_) | State::Walk(_) | State::Sit(_) | State::Groom(_)
         );
-        if !(self.traits.chase && calm && self.chase_cooldown == 0.0 && self.cursor_near()) {
+        let wanted = self.traits.personality.temperament().chase_after;
+        let Some((linger, cooldown)) = wanted.filter(|_| self.traits.chase) else {
+            self.near_for = 0.0;
+            return;
+        };
+        if !(calm && self.chase_cooldown == 0.0 && self.cursor_near()) {
             self.near_for = 0.0;
             return;
         }
         self.near_for += dt;
-        if self.near_for >= NEAR_TIME {
+        if self.near_for >= linger {
             self.near_for = 0.0;
-            self.chase_cooldown = CHASE_COOLDOWN;
+            self.chase_cooldown = cooldown;
             self.state = State::Chase(CHASE_TIME);
         }
     }
@@ -388,10 +394,9 @@ impl Pet {
             // Waking up always means stretching first.
             State::Sleep(_) => State::Stretch(STRETCH_TIME),
             State::Landing(_)
-                if self
-                    .dropped_from
-                    .take()
-                    .is_some_and(|from| self.y - from > HIGH_DROP) =>
+                if self.dropped_from.take().is_some_and(|from| {
+                    self.y - from > self.traits.personality.temperament().high_drop
+                }) =>
             {
                 State::Annoyed(ANNOYED_TIME)
             }
@@ -410,41 +415,42 @@ impl Pet {
 
     /// A weighted random pick, never the same state twice in a row.
     fn choose(&mut self, from: State, rng: &mut Rng) -> State {
-        let Traits {
-            sleepiness,
-            playfulness,
-            chase,
-            ..
-        } = self.traits;
-        let chase_now = chase && self.cursor.is_some() && self.chase_cooldown == 0.0;
+        let temperament = self.traits.personality.temperament();
+        let weights = &temperament.weights;
+        let cooldown = temperament.chase_after.map(|(_, cooldown)| cooldown);
+        let chase_now = self.traits.chase
+            && cooldown.is_some()
+            && self.cursor.is_some()
+            && self.chase_cooldown == 0.0;
         // A sitting pet is much more likely to doze off.
         let drowsy = if matches!(from, State::Sit(_)) {
             3.0
         } else {
             1.0
         };
+        let (walk, sleep) = (temperament.walk_time, temperament.sleep_time);
         let options = [
-            (State::Walk(rng.range(4.0, 12.0)), 4.0),
-            (State::Idle(rng.range(3.0, 8.0)), 2.0),
-            (State::Sit(rng.range(5.0, 15.0)), 2.0),
-            (State::Groom(rng.range(2.0, 5.0)), 1.0),
-            (State::Play(rng.range(2.0, 5.0)), 2.0 * playfulness),
-            (State::Run(rng.range(1.5, 4.0)), playfulness),
+            (State::Walk(rng.range(walk.0, walk.1)), weights.walk),
+            (State::Idle(rng.range(3.0, 8.0)), weights.idle),
+            (State::Sit(rng.range(5.0, 15.0)), weights.sit),
+            (State::Groom(rng.range(2.0, 5.0)), weights.groom),
+            (State::Play(rng.range(2.0, 5.0)), weights.play),
+            (State::Run(rng.range(1.5, 4.0)), weights.run),
             (
                 State::Jump {
                     windup: JUMP_WINDUP,
                     height: JUMP_HEIGHT,
                     speed: JUMP_SPEED,
                 },
-                playfulness,
+                weights.jump,
             ),
             (
                 State::Chase(CHASE_TIME),
-                if chase_now { 0.4 * playfulness } else { 0.0 },
+                if chase_now { weights.chase } else { 0.0 },
             ),
             (
-                State::Sleep(rng.range(30.0, 120.0)),
-                2.0 * sleepiness * drowsy,
+                State::Sleep(rng.range(sleep.0, sleep.1)),
+                weights.sleep * drowsy,
             ),
         ];
         let weight = |(state, weight): &(State, f32)| {
@@ -471,14 +477,14 @@ impl Pet {
             self.heading = self.heading.reversed();
         }
         if matches!(chosen, State::Chase(_)) {
-            self.chase_cooldown = CHASE_COOLDOWN;
+            self.chase_cooldown = cooldown.unwrap_or_default();
         }
         chosen
     }
 
     /// Walk or run along the floor, turning at walls.
     fn travel(&mut self, dt: f32, speed: f32, world: &World, rng: &mut Rng) {
-        match self.step(self.heading, speed * self.traits.speed * dt, world) {
+        match self.step(self.heading, speed * self.speed() * dt, world) {
             Step::Free => {}
             Step::Wall => self.heading = self.heading.reversed(),
             Step::Ledge(rise) if rise <= HOP_LIMIT && rng.unit() < 0.5 => {
@@ -487,7 +493,7 @@ impl Pet {
             }
             Step::Ledge(_) => self.heading = self.heading.reversed(),
         }
-        if !self.drop_off(speed * self.traits.speed, world) {
+        if !self.drop_off(speed * self.speed(), world) {
             self.count_down(dt, rng);
         }
     }
@@ -516,7 +522,7 @@ impl Pet {
             };
             return;
         }
-        match self.step(self.heading, RUN_SPEED * self.traits.speed * dt, world) {
+        match self.step(self.heading, RUN_SPEED * self.speed() * dt, world) {
             Step::Free => {}
             Step::Ledge(rise) if rise <= HOP_LIMIT => {
                 self.hop_up(rise);
@@ -528,7 +534,7 @@ impl Pet {
                 return;
             }
         }
-        if !self.drop_off(RUN_SPEED * self.traits.speed, world) {
+        if !self.drop_off(RUN_SPEED * self.speed(), world) {
             self.count_down(dt, rng);
         }
     }
@@ -830,7 +836,8 @@ mod tests {
     #[test]
     fn only_a_drop_from_high_up_annoys_the_pet() {
         let world = world(&[area(0.0, 800.0)]);
-        for (height, annoyed) in [(HIGH_DROP + 50.0, true), (HIGH_DROP - 50.0, false)] {
+        let limit = Personality::Balanced.temperament().high_drop;
+        for (height, annoyed) in [(limit + 50.0, true), (limit - 50.0, false)] {
             let mut pet = pet_in(&world, State::Idle(5.0), 500.0, Heading::Left);
             pet.grab();
             pet.drag_to(500.0, 800.0 - height);
@@ -839,6 +846,57 @@ mod tests {
             run(&mut pet, &world, 1.0, |pet| pet.state.name() != "land");
             assert_eq!(pet.state.name() == "annoyed", annoyed, "from {height}");
             run(&mut pet, &world, 3.0, |pet| pet.state.name() == "idle");
+        }
+    }
+
+    fn with_personality(world: &World, personality: Personality, state: State) -> Pet {
+        let mut pet = pet_in(world, state, 500.0, Heading::Right);
+        pet.set_traits(Traits {
+            personality,
+            ..Traits::default()
+        });
+        pet
+    }
+
+    #[test]
+    fn only_some_personalities_chase_a_lingering_cursor() {
+        let world = world(&[area(0.0, 800.0)]);
+        for personality in Personality::ALL {
+            let mut pet = with_personality(&world, personality, State::Sit(60.0));
+            pet.see(Some((370.0, 780.0)));
+            for _ in 0..(6.0 / DT) as usize {
+                pet.update(DT, &world, &mut Rng::new(7));
+                if pet.state.name() != "sit" {
+                    break;
+                }
+            }
+            let never = matches!(personality, Personality::Lazy | Personality::Grumpy);
+            assert_eq!(pet.state.name() != "chase", never, "{}", personality.name());
+        }
+    }
+
+    #[test]
+    fn a_grumpy_pet_takes_clicks_and_short_drops_badly() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut pet = with_personality(&world, Personality::Grumpy, State::Idle(5.0));
+        pet.click(&mut Rng::new(1));
+        assert_eq!(pet.state.name(), "annoyed");
+
+        let mut pet = with_personality(&world, Personality::Grumpy, State::Idle(5.0));
+        pet.grab();
+        pet.drag_to(500.0, 700.0);
+        pet.release(&world);
+        run(&mut pet, &world, 3.0, |pet| pet.state.name() == "annoyed");
+    }
+
+    #[test]
+    fn a_lazy_pet_never_runs_or_jumps() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut pet = with_personality(&world, Personality::Lazy, State::Idle(1.0));
+        let mut rng = Rng::new(3);
+        for _ in 0..200_000 {
+            pet.update(0.1, &world, &mut rng);
+            assert!(!matches!(pet.state.name(), "run" | "jump" | "chase"));
         }
     }
 

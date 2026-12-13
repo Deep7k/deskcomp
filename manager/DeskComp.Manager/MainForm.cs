@@ -17,10 +17,10 @@ sealed class MainForm : Form
     private readonly TextBox _name = new() { Width = 240, MaxLength = 40 };
     private readonly ComboBox _pack = DropDown();
     private readonly ComboBox _monitor = DropDown();
-    private readonly Slider _size = new("Size", 25, 300);
-    private readonly Slider _speed = new("Speed", 25, 300);
-    private readonly Slider _sleepiness = new("Sleepiness", 0, 100);
-    private readonly Slider _playfulness = new("Playfulness", 0, 100);
+    private readonly Slider _size = new("Size", (int)(Pet.Smallest * 100), (int)(Pet.Largest * 100));
+    private readonly Slider _speed = new("Speed", (int)(Pet.Smallest * 100), (int)(Pet.Largest * 100));
+    private readonly ComboBox _personality = DropDown();
+    private readonly Label _about = new() { AutoSize = true, MaximumSize = new Size(250, 0) };
     private readonly CheckBox _chase = Tick("Chase the mouse pointer");
 
     private readonly CheckBox _startWithWindows = Tick("Start with Windows");
@@ -65,9 +65,9 @@ sealed class MainForm : Form
             ("Character", _pack),
             ("Size", _size),
             ("Monitor", _monitor),
+            ("Personality", _personality),
+            ("", _about),
             ("Speed", _speed),
-            ("Sleepiness", _sleepiness),
-            ("Playfulness", _playfulness),
             ("", _chase));
         var general = Group("General",
             ("", _startWithWindows),
@@ -113,9 +113,18 @@ sealed class MainForm : Form
         ShowStatus();
     }
 
+    /// <summary>Describe the chosen personality, and whether chasing applies to it.</summary>
+    private void ShowPersonality()
+    {
+        var chosen = _personality.SelectedItem as Personality ?? Personality.All[0];
+        _about.Text = chosen.About;
+        _chase.Enabled = chosen.Chases;
+    }
+
     private void FillGeneral()
     {
         _filling = true;
+        _personality.Items.AddRange([.. Personality.All]);
         _smoothness.Items.AddRange([
             new Rate(15, "Battery saver (15 per second)"),
             new Rate(30, "Normal (30 per second)"),
@@ -160,8 +169,11 @@ sealed class MainForm : Form
             Change(pet => pet.Monitor = ((MonitorChoice)_monitor.SelectedItem!).Number);
         _size.Changed += () => Change(pet => pet.Scale = _size.Value / 100.0);
         _speed.Changed += () => Change(pet => pet.Speed = _speed.Value / 100.0);
-        _sleepiness.Changed += () => Change(pet => pet.Sleepiness = _sleepiness.Value / 100.0);
-        _playfulness.Changed += () => Change(pet => pet.Playfulness = _playfulness.Value / 100.0);
+        _personality.SelectedIndexChanged += (_, _) =>
+        {
+            ShowPersonality();
+            Change(pet => pet.Personality = ((Personality)_personality.SelectedItem!).Name);
+        };
         _chase.CheckedChanged += (_, _) => Change(pet => pet.Chase = _chase.Checked);
 
         _hideOnFullscreen.CheckedChanged += (_, _) =>
@@ -251,9 +263,9 @@ sealed class MainForm : Form
 
         _size.Value = Percent(pet?.Scale ?? 1);
         _speed.Value = Percent(pet?.Speed ?? 1);
-        _sleepiness.Value = Percent(pet?.Sleepiness ?? 0.5);
-        _playfulness.Value = Percent(pet?.Playfulness ?? 0.5);
+        _personality.SelectedItem = Personality.Find(pet?.Personality);
         _chase.Checked = pet?.Chase ?? true;
+        ShowPersonality();
 
         _filling = false;
     }

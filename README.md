@@ -32,7 +32,8 @@ Choose **Manage pets...** from the icon's menu. Changes apply as you make them.
 
 ![The settings window](docs/images/manager.png)
 
-- **Pets:** add or remove them, and set each one's name, character, size, monitor and behaviour.
+- **Pets:** add or remove them, and set each one's name, character, size (50 to 150%), monitor, speed and personality.
+- **Personality:** Balanced, Playful, Energetic, Lazy, Curious, Calm or Grumpy. Lazy and Grumpy pets never chase the pointer.
 - **Start with Windows:** tick it again if you move the folder.
 - **Movement:** smoother movement uses more processor time.
 

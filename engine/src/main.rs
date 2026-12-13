@@ -5,6 +5,7 @@ mod config;
 mod monitors;
 mod mouse;
 mod pack;
+mod personality;
 mod pet;
 mod rng;
 mod scene;

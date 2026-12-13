@@ -8,7 +8,7 @@
       "pack": "orange-cream-cat",
       "scale": 1.0,
       "monitor": "primary",
-      "behaviour": { "speed": 1.0, "chase": true, "sleepiness": 0.5, "playfulness": 0.5 }
+      "behaviour": { "speed": 1.0, "chase": true, "personality": "balanced" }
     }
   ]
 }

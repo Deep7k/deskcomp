@@ -60,11 +60,10 @@ public sealed class ConfigStoreTests : IDisposable
     {
         var store = Load();
         var pet = store.AddPet("Miso", "other-pack");
-        pet.Scale = 1.75;
+        pet.Scale = 1.25;
         pet.Monitor = 2;
         pet.Chase = false;
-        pet.Sleepiness = 0.9;
-        pet.Playfulness = 0.1;
+        pet.Personality = "grumpy";
         store.MoveFps = 15;
         store.HideOnFullscreen = false;
         store.Save();
@@ -72,8 +71,8 @@ public sealed class ConfigStoreTests : IDisposable
         var again = Load();
         Assert.Equal(2, again.Pets.Count);
         var read = again.Pets[1];
-        Assert.Equal(("Miso", "other-pack", 1.75, 2), (read.Name, read.Pack, read.Scale, read.Monitor));
-        Assert.Equal((false, 0.9, 0.1), (read.Chase, read.Sleepiness, read.Playfulness));
+        Assert.Equal(("Miso", "other-pack", 1.25, 2), (read.Name, read.Pack, read.Scale, read.Monitor));
+        Assert.Equal((false, "grumpy"), (read.Chase, read.Personality));
         Assert.Equal((15, false), (again.MoveFps, again.HideOnFullscreen));
         Assert.NotEqual(again.Pets[0].Id, read.Id);
         Assert.False(File.Exists(ConfigPath + ".tmp"));
@@ -131,8 +130,18 @@ public sealed class ConfigStoreTests : IDisposable
             """);
 
         var pet = store.Pets[0];
-        Assert.Equal((3.0, 3, 0.25, 60), (pet.Scale, pet.Monitor, pet.Speed, store.MoveFps));
+        Assert.Equal((1.5, 3, 0.5, 60), (pet.Scale, pet.Monitor, pet.Speed, store.MoveFps));
         Assert.False(store.Damaged);
+    }
+
+    [Fact]
+    public void AnUnknownPersonalityIsShownAsBalancedAndKept()
+    {
+        var store = Load("""{ "pets": [ { "id": "a", "behaviour": { "personality": "robot" } } ] }""");
+
+        Assert.Equal("balanced", store.Pets[0].Personality);
+        store.Save();
+        Assert.Equal("robot", (string)Saved()["pets"]![0]!["behaviour"]!["personality"]!);
     }
 
     [Fact]

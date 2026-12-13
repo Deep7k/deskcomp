@@ -5,6 +5,9 @@ namespace DeskComp.Manager;
 /// <summary>One pet's entry in the settings. The limits are the engine's.</summary>
 public sealed class Pet
 {
+    /// <summary>The engine's limits for size and speed.</summary>
+    public const double Smallest = 0.5, Largest = 1.5;
+
     internal Pet(JsonObject node) => Node = node;
 
     internal JsonObject Node { get; }
@@ -25,7 +28,7 @@ public sealed class Pet
 
     public double Scale
     {
-        get => Math.Clamp(ConfigStore.Number(Node, "scale") ?? 1, 0.25, 3);
+        get => Math.Clamp(ConfigStore.Number(Node, "scale") ?? 1, Smallest, Largest);
         set => Node["scale"] = value;
     }
 
@@ -43,20 +46,16 @@ public sealed class Pet
 
     public double Speed
     {
-        get => Math.Clamp(Read("speed") ?? 1, 0.25, 3);
+        get => Math.Clamp(Read("speed") ?? 1, Smallest, Largest);
         set => Behaviour["speed"] = value;
     }
 
-    public double Sleepiness
+    /// <summary>A name from <see cref="Personality.All"/>.</summary>
+    public string Personality
     {
-        get => Math.Clamp(Read("sleepiness") ?? 0.5, 0, 1);
-        set => Behaviour["sleepiness"] = value;
-    }
-
-    public double Playfulness
-    {
-        get => Math.Clamp(Read("playfulness") ?? 0.5, 0, 1);
-        set => Behaviour["playfulness"] = value;
+        get => Manager.Personality.Find(
+            Node["behaviour"] is JsonObject behaviour ? ConfigStore.Text(behaviour, "personality") : null).Name;
+        set => Behaviour["personality"] = value;
     }
 
     public bool Chase

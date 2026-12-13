@@ -119,8 +119,7 @@ impl Scene {
         let traits = Traits {
             speed: behaviour.speed,
             chase: behaviour.chase,
-            sleepiness: behaviour.sleepiness,
-            playfulness: behaviour.playfulness,
+            personality: behaviour.personality,
         };
 
         // Nothing about the picture changed: keep the window.

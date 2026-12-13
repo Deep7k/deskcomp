@@ -7,10 +7,14 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use crate::personality::Personality;
+
 pub const DEFAULT_PACK: &str = "orange-cream-cat";
+/// The limits of a pet's size and speed. The manager's sliders match.
+const SIZE_AND_SPEED: (f32, f32) = (0.5, 1.5);
 
 #[derive(Deserialize, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -80,8 +84,12 @@ impl PetConfig {
 pub struct Behaviour {
     pub speed: f32,
     pub chase: bool,
-    pub sleepiness: f32,
-    pub playfulness: f32,
+    #[serde(deserialize_with = "personality")]
+    pub personality: Personality,
+}
+
+fn personality<'de, D: Deserializer<'de>>(from: D) -> Result<Personality, D::Error> {
+    String::deserialize(from).map(|name| Personality::from_name(&name))
 }
 
 impl Default for Behaviour {
@@ -89,8 +97,7 @@ impl Default for Behaviour {
         Behaviour {
             speed: 1.0,
             chase: true,
-            sleepiness: 0.5,
-            playfulness: 0.5,
+            personality: Personality::Balanced,
         }
     }
 }
@@ -105,10 +112,11 @@ impl Config {
         let mut ids = HashSet::new();
         config.general.move_fps = config.general.move_fps.clamp(10, 60);
         for (number, pet) in pets.iter_mut().enumerate() {
-            pet.scale = pet.scale.clamp(0.25, 3.0);
-            pet.behaviour.speed = pet.behaviour.speed.clamp(0.25, 3.0);
-            pet.behaviour.sleepiness = pet.behaviour.sleepiness.clamp(0.0, 1.0);
-            pet.behaviour.playfulness = pet.behaviour.playfulness.clamp(0.0, 1.0);
+            pet.scale = pet.scale.clamp(SIZE_AND_SPEED.0, SIZE_AND_SPEED.1);
+            pet.behaviour.speed = pet
+                .behaviour
+                .speed
+                .clamp(SIZE_AND_SPEED.0, SIZE_AND_SPEED.1);
             // Every pet needs its own id.
             while pet.id.is_empty() || !ids.insert(pet.id.clone()) {
                 pet.id = format!("{}#{number}", pet.id);
@@ -161,7 +169,7 @@ mod tests {
         let config = Config::parse(text).unwrap();
         assert!(config.general.paused && config.general.hide_on_fullscreen);
         let pet = &config.pets()[0];
-        assert_eq!((pet.scale, pet.monitor_index()), (3.0, 1));
+        assert_eq!((pet.scale, pet.monitor_index()), (1.5, 1));
         assert!(!pet.behaviour.chase);
         assert_eq!(pet.behaviour.speed, 1.0);
     }
@@ -184,6 +192,19 @@ mod tests {
         for (given, used) in [("15", 15), ("1", 10), ("500", 60)] {
             let text = format!(r#"{{ "general": {{ "moveFps": {given} }} }}"#);
             assert_eq!(Config::parse(&text).unwrap().general.move_fps, used);
+        }
+    }
+
+    #[test]
+    fn personalities_are_read_by_name_and_unknown_ones_are_balanced() {
+        for (given, used) in [
+            ("grumpy", Personality::Grumpy),
+            ("robot", Personality::Balanced),
+        ] {
+            let text =
+                format!(r#"{{ "pets": [ {{ "behaviour": {{ "personality": "{given}" }} }} ] }}"#);
+            let config = Config::parse(&text).unwrap();
+            assert_eq!(config.pets()[0].behaviour.personality, used);
         }
     }
 

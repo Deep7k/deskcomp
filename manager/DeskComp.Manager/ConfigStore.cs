@@ -131,8 +131,7 @@ public sealed class ConfigStore
             {
                 ["speed"] = 1.0,
                 ["chase"] = true,
-                ["sleepiness"] = 0.5,
-                ["playfulness"] = 0.5,
+                ["personality"] = "balanced",
             },
         };
         _petNodes.Add((JsonNode)node);
@@ -172,8 +171,7 @@ public sealed class ConfigStore
         {
             Require(behaviour, "speed", JsonValueKind.Number);
             Require(behaviour, "chase", JsonValueKind.True, JsonValueKind.False);
-            Require(behaviour, "sleepiness", JsonValueKind.Number);
-            Require(behaviour, "playfulness", JsonValueKind.Number);
+            Require(behaviour, "personality", JsonValueKind.String);
         }
         return new Pet(pet);
     }
