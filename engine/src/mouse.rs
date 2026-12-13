@@ -1,0 +1,87 @@
+//! The mouse: clicks and drags on the pet, and where the cursor is.
+//!
+//! No global hooks and no keyboard handling: the window reports the press, and
+//! the engine polls only while it matters.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON, VK_RBUTTON,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, GetCursorPos, GetSystemMetrics, MA_NOACTIVATE, SM_CXDRAG, SM_SWAPBUTTON,
+    WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+};
+
+/// The button went down on a pet.
+static PRESSED: AtomicBool = AtomicBool::new(false);
+/// Its release has been reported.
+static RELEASED: AtomicBool = AtomicBool::new(false);
+
+/// Window procedure for pet windows.
+pub extern "system" fn pet_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        // Never take focus from whatever the user is working in.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_LBUTTONDOWN => {
+            RELEASED.store(false, Ordering::Relaxed);
+            PRESSED.store(true, Ordering::Relaxed);
+            // Keeps the release coming here if the cursor outruns the pet.
+            // SAFETY: `window` belongs to this thread.
+            unsafe { SetCapture(window) };
+            LRESULT(0)
+        }
+        WM_LBUTTONUP | WM_CAPTURECHANGED => {
+            RELEASED.store(true, Ordering::Relaxed);
+            LRESULT(0)
+        }
+        // SAFETY: passing the arguments through unchanged.
+        _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    }
+}
+
+/// Whether a press has arrived since the last call.
+pub fn take_press() -> bool {
+    PRESSED.swap(false, Ordering::Relaxed)
+}
+
+/// `None` if the cursor cannot be read, as on the lock screen.
+pub fn cursor() -> Option<POINT> {
+    let mut point = POINT::default();
+    // SAFETY: `point` is a valid buffer.
+    unsafe { GetCursorPos(&mut point) }.ok().map(|()| point)
+}
+
+pub fn button_held() -> bool {
+    if RELEASED.load(Ordering::Relaxed) {
+        return false;
+    }
+    // SAFETY: plain queries. The key state is physical, so swapped buttons
+    // have to be allowed for.
+    unsafe {
+        let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+            VK_RBUTTON
+        } else {
+            VK_LBUTTON
+        };
+        GetAsyncKeyState(key.0.into()) < 0
+    }
+}
+
+/// Whether the cursor has moved far enough from `start` to mean a drag.
+pub fn is_drag(start: POINT, now: POINT) -> bool {
+    // SAFETY: a plain query.
+    let slop = unsafe { GetSystemMetrics(SM_CXDRAG) };
+    (now.x - start.x).abs() > slop || (now.y - start.y).abs() > slop
+}
+
+pub fn let_go() {
+    // SAFETY: releases capture only if this thread holds it.
+    let _ = unsafe { ReleaseCapture() };
+}

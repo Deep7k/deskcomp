@@ -19,12 +19,31 @@ const HOP_LIMIT: f32 = 200.0;
 const HOP_CLEARANCE: f32 = 60.0;
 const LANDING_TIME: f32 = 0.3;
 const STRETCH_TIME: f32 = 0.8;
+const REACTION_TIME: f32 = 1.2;
+/// The little jump a click can cause.
+const HOP_HEIGHT: f32 = 45.0;
+/// The cursor is "near" within this far to either side, and this far above.
+const NEAR_X: f32 = 150.0;
+const NEAR_ABOVE: f32 = 200.0;
+/// How long the cursor must stay near before the pet goes for it.
+const NEAR_TIME: f32 = 2.0;
+const CHASE_TIME: f32 = 6.0;
+/// Quiet time between chases, so the pet does not pester.
+const CHASE_COOLDOWN: f32 = 20.0;
+/// A chase ends this far beyond the pet's width, so it never sits under the
+/// cursor and swallows the next click.
+const STOP_GAP: f32 = 10.0;
+/// A cursor higher than this above the floor is jumped at.
+const POUNCE_ABOVE: f32 = 150.0;
+const POUNCE_LIMIT: f32 = 180.0;
 
 /// Personality, each from 0 to 1. Becomes per-pet config in phase 7.
 #[derive(Clone, Copy)]
 pub struct Traits {
     pub sleepiness: f32,
     pub playfulness: f32,
+    /// Whether the pet goes after the cursor.
+    pub chase: bool,
 }
 
 impl Default for Traits {
@@ -32,6 +51,7 @@ impl Default for Traits {
         Traits {
             sleepiness: 0.5,
             playfulness: 0.5,
+            chase: true,
         }
     }
 }
@@ -51,6 +71,8 @@ pub enum State {
     Jump {
         windup: f32,
         height: f32,
+        /// Sideways speed once in the air.
+        speed: f32,
     },
     /// In the air, either jumping or falling.
     Airborne {
@@ -59,6 +81,12 @@ pub enum State {
         jumped: bool,
     },
     Landing(f32),
+    /// Running at the cursor.
+    Chase(f32),
+    /// Answering a click.
+    Reacting(f32),
+    /// Held by the mouse.
+    Grabbed,
 }
 
 impl State {
@@ -76,6 +104,9 @@ impl State {
             State::Jump { .. } | State::Airborne { jumped: true, .. } => "jump",
             State::Airborne { .. } => "falling",
             State::Landing(_) => "land",
+            State::Chase(_) => "chase",
+            State::Reacting(_) => "reacting",
+            State::Grabbed => "grabbed",
         }
     }
 
@@ -83,8 +114,26 @@ impl State {
     pub fn moving(&self) -> bool {
         matches!(
             self,
-            State::Walk(_) | State::Run(_) | State::Airborne { .. }
+            State::Walk(_) | State::Run(_) | State::Chase(_) | State::Airborne { .. }
         )
+    }
+
+    /// The seconds left, for states that end by themselves.
+    fn timer(&mut self) -> Option<&mut f32> {
+        match self {
+            State::Idle(left)
+            | State::Walk(left)
+            | State::Run(left)
+            | State::Sit(left)
+            | State::Groom(left)
+            | State::Play(left)
+            | State::Sleep(left)
+            | State::Stretch(left)
+            | State::Landing(left)
+            | State::Chase(left)
+            | State::Reacting(left) => Some(left),
+            State::Jump { .. } | State::Airborne { .. } | State::Grabbed => None,
+        }
     }
 }
 
@@ -108,6 +157,12 @@ pub struct Pet {
     area: usize,
     /// Half the width of the widest frame, kept clear of walls.
     reach: f32,
+    /// Where the cursor was when last looked at.
+    cursor: Option<(f32, f32)>,
+    near_for: f32,
+    chase_cooldown: f32,
+    /// Picked up while asleep, so it must stretch once it is down.
+    woken: bool,
 }
 
 impl Pet {
@@ -122,35 +177,112 @@ impl Pet {
             traits,
             area: 0,
             reach,
+            cursor: None,
+            near_for: 0.0,
+            chase_cooldown: 0.0,
+            woken: false,
         }
     }
 
     pub fn update(&mut self, dt: f32, world: &World, rng: &mut Rng) {
+        self.watch_cursor(dt);
         match self.state {
-            State::Idle(left)
-            | State::Sit(left)
-            | State::Groom(left)
-            | State::Play(left)
-            | State::Sleep(left)
-            | State::Stretch(left)
-            | State::Landing(left) => self.count_down(left - dt, rng),
-            State::Walk(left) => self.travel(dt, WALK_SPEED, left - dt, world, rng),
-            State::Run(left) => self.travel(dt, RUN_SPEED, left - dt, world, rng),
-            State::Jump { windup, height } => {
+            State::Walk(_) => self.travel(dt, WALK_SPEED, world, rng),
+            State::Run(_) => self.travel(dt, RUN_SPEED, world, rng),
+            State::Chase(_) => self.chase(dt, world, rng),
+            State::Jump {
+                windup,
+                height,
+                speed,
+            } => {
                 self.state = if windup > dt {
                     State::Jump {
                         windup: windup - dt,
                         height,
+                        speed,
                     }
                 } else {
                     State::Airborne {
-                        vx: self.heading.sign() * JUMP_SPEED,
+                        vx: self.heading.sign() * speed,
                         vy: -(2.0 * GRAVITY * height).sqrt(),
                         jumped: true,
                     }
                 };
             }
             State::Airborne { vx, vy, jumped } => self.fly(dt, vx, vy, jumped, world),
+            _ => self.count_down(dt, rng),
+        }
+    }
+
+    /// Tell the pet where the cursor is.
+    pub fn see(&mut self, cursor: Option<(f32, f32)>) {
+        self.cursor = cursor;
+    }
+
+    /// Whether the cursor matters right now, so it is worth looking at often.
+    pub fn watching(&self) -> bool {
+        matches!(self.state, State::Chase(_)) || self.cursor_near()
+    }
+
+    /// Pick the pet up.
+    pub fn grab(&mut self) {
+        self.woken |= matches!(self.state, State::Sleep(_));
+        self.state = State::Grabbed;
+    }
+
+    /// Move a held pet so its feet are at the point.
+    pub fn drag_to(&mut self, x: f32, y: f32) {
+        (self.x, self.y) = (x, y);
+    }
+
+    /// Let go: the pet falls from wherever it is.
+    pub fn release(&mut self, world: &World) {
+        self.state = State::Airborne {
+            vx: 0.0,
+            vy: 0.0,
+            jumped: false,
+        };
+        self.rescue(world);
+    }
+
+    pub fn click(&mut self, rng: &mut Rng) {
+        match self.state {
+            // Sleep always exits through a stretch.
+            State::Sleep(_) => self.state = State::Stretch(STRETCH_TIME),
+            State::Jump { .. } | State::Airborne { .. } | State::Landing(_) | State::Grabbed => {}
+            _ if rng.unit() < 0.35 => {
+                self.state = State::Jump {
+                    windup: JUMP_WINDUP,
+                    height: HOP_HEIGHT,
+                    speed: 0.0,
+                };
+            }
+            _ => self.state = State::Reacting(REACTION_TIME),
+        }
+    }
+
+    fn cursor_near(&self) -> bool {
+        self.cursor.is_some_and(|(x, y)| {
+            (x - self.x).abs() < NEAR_X && y > self.y - NEAR_ABOVE && y < self.y + 40.0
+        })
+    }
+
+    /// Start a chase once the cursor has lingered by a pet that is not busy.
+    fn watch_cursor(&mut self, dt: f32) {
+        self.chase_cooldown = (self.chase_cooldown - dt).max(0.0);
+        let calm = matches!(
+            self.state,
+            State::Idle(_) | State::Walk(_) | State::Sit(_) | State::Groom(_)
+        );
+        if !(self.traits.chase && calm && self.chase_cooldown == 0.0 && self.cursor_near()) {
+            self.near_for = 0.0;
+            return;
+        }
+        self.near_for += dt;
+        if self.near_for >= NEAR_TIME {
+            self.near_for = 0.0;
+            self.chase_cooldown = CHASE_COOLDOWN;
+            self.state = State::Chase(CHASE_TIME);
         }
     }
 
@@ -164,6 +296,10 @@ impl Pet {
                 .x
                 .min(area.right - self.reach)
                 .max(area.left + self.reach);
+        }
+        // A held pet is wherever the mouse has it.
+        if self.state == State::Grabbed {
+            return;
         }
         let airborne = matches!(self.state, State::Airborne { .. });
         if self.y >= area.floor {
@@ -180,19 +316,13 @@ impl Pet {
         }
     }
 
-    fn count_down(&mut self, left: f32, rng: &mut Rng) {
-        self.state = match self.state {
-            State::Idle(_) if left > 0.0 => State::Idle(left),
-            State::Sit(_) if left > 0.0 => State::Sit(left),
-            State::Groom(_) if left > 0.0 => State::Groom(left),
-            State::Play(_) if left > 0.0 => State::Play(left),
-            State::Sleep(_) if left > 0.0 => State::Sleep(left),
-            State::Stretch(_) if left > 0.0 => State::Stretch(left),
-            State::Landing(_) if left > 0.0 => State::Landing(left),
-            State::Walk(_) if left > 0.0 => State::Walk(left),
-            State::Run(_) if left > 0.0 => State::Run(left),
-            _ => self.next_state(rng),
-        };
+    fn count_down(&mut self, dt: f32, rng: &mut Rng) {
+        if let Some(left) = self.state.timer() {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.state = self.next_state(rng);
+            }
+        }
     }
 
     /// Every transition that happens when a state's time is up.
@@ -200,7 +330,13 @@ impl Pet {
         match self.state {
             // Waking up always means stretching first.
             State::Sleep(_) => State::Stretch(STRETCH_TIME),
-            State::Stretch(_) | State::Landing(_) => State::Idle(rng.range(2.0, 5.0)),
+            State::Landing(_) if self.woken => {
+                self.woken = false;
+                State::Stretch(STRETCH_TIME)
+            }
+            State::Stretch(_) | State::Landing(_) | State::Reacting(_) | State::Chase(_) => {
+                State::Idle(rng.range(2.0, 5.0))
+            }
             from => self.choose(from, rng),
         }
     }
@@ -210,7 +346,9 @@ impl Pet {
         let Traits {
             sleepiness,
             playfulness,
+            chase,
         } = self.traits;
+        let chase_now = chase && self.cursor.is_some() && self.chase_cooldown == 0.0;
         // A sitting pet is much more likely to doze off.
         let drowsy = if matches!(from, State::Sit(_)) {
             3.0
@@ -228,8 +366,13 @@ impl Pet {
                 State::Jump {
                     windup: JUMP_WINDUP,
                     height: JUMP_HEIGHT,
+                    speed: JUMP_SPEED,
                 },
                 playfulness,
+            ),
+            (
+                State::Chase(CHASE_TIME),
+                if chase_now { 0.4 * playfulness } else { 0.0 },
             ),
             (
                 State::Sleep(rng.range(30.0, 120.0)),
@@ -259,33 +402,88 @@ impl Pet {
         if (chosen.moving() || matches!(chosen, State::Jump { .. })) && rng.unit() < 0.3 {
             self.heading = self.heading.reversed();
         }
+        if matches!(chosen, State::Chase(_)) {
+            self.chase_cooldown = CHASE_COOLDOWN;
+        }
         chosen
     }
 
     /// Walk or run along the floor, turning at walls.
-    fn travel(&mut self, dt: f32, speed: f32, left: f32, world: &World, rng: &mut Rng) {
+    fn travel(&mut self, dt: f32, speed: f32, world: &World, rng: &mut Rng) {
         match self.step(self.heading, speed * dt, world) {
             Step::Free => {}
             Step::Wall => self.heading = self.heading.reversed(),
             Step::Ledge(rise) if rise <= HOP_LIMIT && rng.unit() < 0.5 => {
-                self.state = State::Jump {
-                    windup: JUMP_WINDUP,
-                    height: rise + HOP_CLEARANCE,
-                };
+                self.hop_up(rise);
                 return;
             }
             Step::Ledge(_) => self.heading = self.heading.reversed(),
         }
-        // Walked off onto a lower floor.
-        if world.areas[self.area].floor > self.y + 0.5 {
+        if !self.drop_off(speed, world) {
+            self.count_down(dt, rng);
+        }
+    }
+
+    /// Run towards the cursor, then paw or jump at it.
+    fn chase(&mut self, dt: f32, world: &World, rng: &mut Rng) {
+        let Some((x, y)) = self.cursor else {
+            self.state = State::Idle(rng.range(2.0, 5.0));
+            return;
+        };
+        let distance = x - self.x;
+        self.heading = if distance < 0.0 {
+            Heading::Left
+        } else {
+            Heading::Right
+        };
+        if distance.abs() <= self.reach + STOP_GAP {
+            self.state = if y < self.y - POUNCE_ABOVE {
+                State::Jump {
+                    windup: JUMP_WINDUP,
+                    height: (self.y - y).min(POUNCE_LIMIT),
+                    speed: 0.0,
+                }
+            } else {
+                State::Play(rng.range(2.0, 4.0))
+            };
+            return;
+        }
+        match self.step(self.heading, RUN_SPEED * dt, world) {
+            Step::Free => {}
+            Step::Ledge(rise) if rise <= HOP_LIMIT => {
+                self.hop_up(rise);
+                return;
+            }
+            // Cannot get there.
+            Step::Wall | Step::Ledge(_) => {
+                self.state = State::Idle(rng.range(2.0, 5.0));
+                return;
+            }
+        }
+        if !self.drop_off(RUN_SPEED, world) {
+            self.count_down(dt, rng);
+        }
+    }
+
+    fn hop_up(&mut self, rise: f32) {
+        self.state = State::Jump {
+            windup: JUMP_WINDUP,
+            height: rise + HOP_CLEARANCE,
+            speed: JUMP_SPEED,
+        };
+    }
+
+    /// Start falling if the pet has walked off onto a lower floor.
+    fn drop_off(&mut self, speed: f32, world: &World) -> bool {
+        let lower = world.areas[self.area].floor > self.y + 0.5;
+        if lower {
             self.state = State::Airborne {
                 vx: self.heading.sign() * speed,
                 vy: 0.0,
                 jumped: false,
             };
-            return;
         }
-        self.count_down(left, rng);
+        lower
     }
 
     fn fly(&mut self, dt: f32, vx: f32, vy: f32, jumped: bool, world: &World) {
@@ -417,6 +615,7 @@ mod tests {
         let jump = State::Jump {
             windup: JUMP_WINDUP,
             height: JUMP_HEIGHT,
+            speed: JUMP_SPEED,
         };
         let mut pet = pet_in(&world, jump, 500.0, Heading::Right);
         let mut rng = Rng::new(1);
@@ -461,6 +660,7 @@ mod tests {
         let hop = State::Jump {
             windup: JUMP_WINDUP,
             height: 150.0 + HOP_CLEARANCE,
+            speed: JUMP_SPEED,
         };
         let mut pet = pet_in(&world, hop, 1000.0 - REACH, Heading::Right);
         run(&mut pet, &world, 3.0, |pet| pet.state.name() == "land");
@@ -502,5 +702,110 @@ mod tests {
 
         pet.rescue(&world(&[area(0.0, 700.0)]));
         assert_eq!(pet.y, 700.0);
+    }
+
+    #[test]
+    fn a_click_gets_a_reaction_and_then_idle() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut seen = std::collections::HashSet::new();
+        for seed in 1..40 {
+            let mut rng = Rng::new(seed);
+            let mut pet = pet_in(&world, State::Sit(60.0), 500.0, Heading::Left);
+            pet.click(&mut rng);
+            seen.insert(pet.state.name());
+            run(&mut pet, &world, 3.0, |pet| pet.state.name() == "idle");
+            assert_eq!((pet.x, pet.y), (500.0, 800.0));
+        }
+        assert_eq!(seen, ["reacting", "jump"].into());
+    }
+
+    #[test]
+    fn a_clicked_sleeper_stretches() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut pet = pet_in(&world, State::Sleep(60.0), 500.0, Heading::Left);
+        pet.click(&mut Rng::new(1));
+        assert_eq!(pet.state, State::Stretch(STRETCH_TIME));
+    }
+
+    #[test]
+    fn a_dragged_pet_stays_put_until_released_then_falls_and_lands() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut pet = pet_in(&world, State::Walk(60.0), 500.0, Heading::Left);
+        pet.grab();
+        pet.drag_to(300.0, 200.0);
+        pet.update(1.0, &world, &mut Rng::new(1));
+        pet.rescue(&world); // a display change must not pull it from the hand
+        assert_eq!((pet.state, pet.x, pet.y), (State::Grabbed, 300.0, 200.0));
+
+        pet.release(&world);
+        assert_eq!(pet.state.name(), "falling");
+        run(&mut pet, &world, 3.0, |pet| pet.state.name() == "land");
+        assert_eq!((pet.x, pet.y), (300.0, 800.0));
+    }
+
+    #[test]
+    fn released_below_the_floor_or_on_another_monitor_it_lands_there() {
+        let world = world(&[area(0.0, 800.0), area(1000.0, 600.0)]);
+        let mut pet = pet_in(&world, State::Idle(5.0), 500.0, Heading::Left);
+        pet.grab();
+        pet.drag_to(500.0, 830.0); // over the taskbar
+        pet.release(&world);
+        assert_eq!((pet.state.name(), pet.y), ("land", 800.0));
+
+        pet.grab();
+        pet.drag_to(1500.0, 100.0);
+        pet.release(&world);
+        run(&mut pet, &world, 3.0, |pet| pet.state.name() == "land");
+        assert_eq!((pet.area, pet.y), (1, 600.0));
+    }
+
+    #[test]
+    fn a_pet_picked_up_asleep_stretches_after_landing() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut pet = pet_in(&world, State::Sleep(60.0), 500.0, Heading::Left);
+        pet.grab();
+        pet.drag_to(500.0, 500.0);
+        pet.release(&world);
+        run(&mut pet, &world, 3.0, |pet| pet.state.name() == "stretch");
+    }
+
+    #[test]
+    fn a_lingering_cursor_is_chased_and_not_sat_under() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut pet = pet_in(&world, State::Sit(60.0), 500.0, Heading::Right);
+        pet.see(Some((370.0, 780.0)));
+        run(&mut pet, &world, 2.5, |pet| pet.state.name() == "chase");
+        run(&mut pet, &world, 2.0, |pet| pet.state.name() == "play");
+        assert_eq!(pet.heading, Heading::Left);
+        assert!(
+            (pet.x - 370.0).abs() >= REACH,
+            "covers the cursor at {}",
+            pet.x
+        );
+    }
+
+    #[test]
+    fn runs_after_a_cursor_that_moves_away_and_pounces_if_it_is_high() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut pet = pet_in(&world, State::Chase(CHASE_TIME), 200.0, Heading::Left);
+        pet.see(Some((700.0, 500.0)));
+        run(&mut pet, &world, 4.0, |pet| pet.state.name() == "jump");
+        assert!(pet.x > 550.0 && pet.x < 700.0 - REACH, "x = {}", pet.x);
+    }
+
+    #[test]
+    fn never_chases_when_chasing_is_off() {
+        let world = world(&[area(0.0, 800.0)]);
+        let mut rng = Rng::new(3);
+        let traits = Traits {
+            chase: false,
+            ..Traits::default()
+        };
+        let mut pet = Pet::new(&world, REACH, traits);
+        for _ in 0..200_000 {
+            pet.see(Some((pet.x, pet.y - 10.0)));
+            pet.update(DT, &world, &mut rng);
+            assert_ne!(pet.state.name(), "chase");
+        }
     }
 }

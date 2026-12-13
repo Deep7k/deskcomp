@@ -44,7 +44,7 @@
     ],
     "reacting": [
       "play",
-      "jump"
+      "purr"
     ]
   },
   "animations": {
@@ -347,6 +347,47 @@
           "anchor": [
             67,
             72
+          ]
+        }
+      ]
+    },
+    "purr": {
+      "fps": 4,
+      "loop": false,
+      "frames": [
+        {
+          "file": "frames/sit_4.png",
+          "anchor": [
+            55,
+            100
+          ]
+        },
+        {
+          "file": "frames/sit_6.png",
+          "anchor": [
+            55,
+            97
+          ]
+        },
+        {
+          "file": "frames/sit_6.png",
+          "anchor": [
+            55,
+            97
+          ]
+        },
+        {
+          "file": "frames/sit_6.png",
+          "anchor": [
+            55,
+            97
+          ]
+        },
+        {
+          "file": "frames/sit_4.png",
+          "anchor": [
+            55,
+            100
           ]
         }
       ]

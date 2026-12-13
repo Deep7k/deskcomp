@@ -2,6 +2,7 @@
 
 mod behaviour;
 mod monitors;
+mod mouse;
 mod pack;
 mod pet;
 mod rng;
@@ -27,12 +28,12 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, IDC_ARROW, LoadCursorW,
-    MA_NOACTIVATE, MB_ICONERROR, MB_OK, MSG, MessageBoxW, MsgWaitForMultipleObjects, PM_REMOVE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, IDC_ARROW, IDC_HAND,
+    LoadCursorW, MB_ICONERROR, MB_OK, MSG, MessageBoxW, MsgWaitForMultipleObjects, PM_REMOVE,
     PeekMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassW, RegisterWindowMessageW,
     SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_CONTEXTMENU, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_MOUSEACTIVATE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
-    WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_DISPLAYCHANGE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW, WNDPROC, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -51,6 +52,10 @@ const TOPMOST_INTERVAL: Duration = Duration::from_secs(5);
 /// pet. Physics needs a much finer limit than the timers of a resting pet.
 const MAX_MOVING_STEP: f32 = 0.1;
 const MAX_RESTING_STEP: f32 = 1.0;
+/// Tick rate while the mouse button is down on the pet.
+const HELD_TICK: Duration = Duration::from_millis(16);
+/// How often to look at a cursor that is not near the pet.
+const LOOK_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Set when the taskbar or the displays change.
 static AREA_CHANGED: AtomicBool = AtomicBool::new(false);
@@ -89,12 +94,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         w!("DeskComp.Engine"),
         Some(host_proc),
         WINDOW_EX_STYLE(0),
+        IDC_ARROW,
     )?;
     let pet = create_window(
         instance,
         w!("DeskComp.Pet"),
-        Some(pet_proc),
+        Some(mouse::pet_proc),
         WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+        IDC_HAND,
     )?;
 
     let world = monitors::world().ok_or("Windows reported no monitors")?;
@@ -117,6 +124,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         sprite,
         world,
         rng,
+        press: None,
+        looked: Instant::now(),
     };
     scene.draw(&pack)?;
     // SAFETY: `pet` is a window of this thread.
@@ -141,13 +150,73 @@ struct Scene {
     sprite: Sprite,
     world: World,
     rng: Rng,
+    press: Option<Press>,
+    /// When the cursor was last read.
+    looked: Instant,
+}
+
+/// The mouse button held down on the pet.
+struct Press {
+    start: POINT,
+    /// From the cursor to the pet's feet.
+    offset: (f32, f32),
+    dragging: bool,
 }
 
 impl Scene {
     fn update(&mut self, dt: f32, pack: &Pack) {
-        self.pet.update(dt, &self.world, &mut self.rng);
+        if self.press.is_some() {
+            self.follow_mouse();
+        } else {
+            if self.pet.watching() || self.looked.elapsed() >= LOOK_INTERVAL {
+                self.looked = Instant::now();
+                let cursor = mouse::cursor().map(|c| (c.x as f32, c.y as f32));
+                self.pet.see(cursor);
+            }
+            self.pet.update(dt, &self.world, &mut self.rng);
+        }
         self.sprite
             .advance(dt, self.pet.state.name(), pack, &mut self.rng);
+    }
+
+    /// The button just went down on the pet. It waits to see what happens.
+    fn press(&mut self) {
+        if let Some(start) = mouse::cursor() {
+            self.press = Some(Press {
+                start,
+                offset: (self.pet.x - start.x as f32, self.pet.y - start.y as f32),
+                dragging: false,
+            });
+        }
+    }
+
+    /// Turn the held button into a drag, or on release into a click.
+    fn follow_mouse(&mut self) {
+        let Some(press) = &mut self.press else {
+            return;
+        };
+        let held = mouse::button_held();
+        if let Some(cursor) = mouse::cursor() {
+            if !press.dragging && mouse::is_drag(press.start, cursor) {
+                press.dragging = true;
+                self.pet.grab();
+            }
+            if press.dragging {
+                self.pet.drag_to(
+                    cursor.x as f32 + press.offset.0,
+                    cursor.y as f32 + press.offset.1,
+                );
+            }
+        }
+        if !held {
+            if press.dragging {
+                self.pet.release(&self.world);
+            } else {
+                self.pet.click(&mut self.rng);
+            }
+            self.press = None;
+            mouse::let_go();
+        }
     }
 
     /// Re-read the monitors and put the pet back inside them.
@@ -171,7 +240,11 @@ impl Scene {
     }
 
     fn tick_length(&self, pack: &Pack) -> Duration {
-        self.sprite.tick(pack, self.pet.state.moving())
+        if self.press.is_some() {
+            HELD_TICK
+        } else {
+            self.sprite.tick(pack, self.pet.state.moving())
+        }
     }
 }
 
@@ -209,6 +282,11 @@ fn animate(scene: &mut Scene, pack: &Pack) -> Result<(), Box<dyn Error>> {
             if !pump_messages() {
                 return Ok(());
             }
+            if mouse::take_press() {
+                scene.press();
+                // Do not sleep on through a slow tick while being dragged.
+                timer.start(scene.tick_length(pack))?;
+            }
             if AREA_CHANGED.swap(false, Ordering::Relaxed) {
                 scene.refresh_world(pack);
                 let _ = scene.draw(pack);
@@ -240,6 +318,7 @@ fn create_window(
     class: PCWSTR,
     procedure: WNDPROC,
     style: WINDOW_EX_STYLE,
+    cursor: PCWSTR,
 ) -> windows::core::Result<HWND> {
     // SAFETY: the class name is a static literal and the procedure is valid for
     // the life of the process.
@@ -247,7 +326,7 @@ fn create_window(
         let definition = WNDCLASSW {
             lpfnWndProc: procedure,
             hInstance: instance,
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            hCursor: LoadCursorW(None, cursor)?,
             lpszClassName: class,
             ..Default::default()
         };
@@ -306,14 +385,6 @@ extern "system" fn host_proc(
             tray::add(window);
             LRESULT(0)
         }
-        // SAFETY: passing the arguments through unchanged.
-        _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
-    }
-}
-
-extern "system" fn pet_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    match message {
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         // SAFETY: passing the arguments through unchanged.
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
